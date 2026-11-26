@@ -354,12 +354,14 @@ function invoiceCalc(job, S, rates) {
   const q = jobCalc(job, S, rates);
   const inv = job.invoice || {};
   const changes = r2((inv.changes || []).reduce((a, c) => a + N(c.amount), 0));
-  const subtotal = r2(q.subtotal + changes);
+  // an invoice-only job bills its invoice lines only - never estimate lines as well
+  const quoted = job.direct ? 0 : q.subtotal;
+  const subtotal = r2(quoted + changes);
   const d = inv.date || job.quoteDate, pstOn = jobPst(job, S, d);
   const gst = jobGst(job, S, d) ? r2(subtotal * S.gst) : 0, pst = pstOn ? r2(subtotal * S.pst) : 0;
   const total = r2(subtotal + gst + pst);
   const paid = r2(N(inv.deposit) + (inv.payments || []).reduce((a, p) => a + N(p.amount), 0));
-  return { quoted: q.subtotal, changes, subtotal, gst, pst, total, deposit: N(inv.deposit), paid, balance: r2(total - paid), q };
+  return { quoted, changes, subtotal, gst, pst, total, deposit: N(inv.deposit), paid, balance: r2(total - paid), q };
 }
 
 // ---- receipts
@@ -691,7 +693,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "15 \u00b7 Nov 12, 2026";
+const APP_VERSION = "17 \u00b7 Nov 26, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -968,8 +970,8 @@ function vJob(rest) {
   const [id, tab0] = rest.split("-");
   const j = jobById(id); const tab = tab0 || (j && j.direct ? "invoice" : "estimate");
   if (!j) return loading() ? `<div class="empty"><p>Loading...</p></div>` : `<div class="empty"><p>That job isn't here any more.</p><a class="btn" href="#jobs">Back to jobs</a></div>`;
-  const tabs = j.direct ? [["details", "1 Client"], ["invoice", "2 Invoice & send"], ["costs", "Costs"]] : [["estimate", "1 Estimate"], ["quote", "2 Quote & send"], ["invoice", "3 Invoice & send"], ["costs", "Costs"], ["details", "Details"]];
-  const body = tab === "details" ? vJobDetails(j) : tab === "quote" ? vJobQuote(j) : tab === "costs" ? vJobCosts(j) : tab === "invoice" ? vJobInvoice(j) : vJobEstimate(j);
+  const tabs = (j.direct ? [["details", "1 Client"], ["invoice", "2 Invoice & send"], ["costs", "Costs"]] : [["estimate", "1 Estimate"], ["quote", "2 Quote & send"], ["invoice", "3 Invoice & send"], ["costs", "Costs"], ["details", "Details"]]).concat(j.line === "Inspection" ? [["insp", "Inspector"]] : []);
+  const body = tab === "insp" ? vJobInsp(j) : tab === "details" ? vJobDetails(j) : tab === "quote" ? vJobQuote(j) : tab === "costs" ? vJobCosts(j) : tab === "invoice" ? vJobInvoice(j) : vJobEstimate(j);
   return `<div class="bar"><a class="back" href="#jobs">${ico("back")} Jobs</a>${statusChip(j.status)}</div>
   <h2 class="jt">${esc(j.number)} <span>${esc(j.project || "New job")}</span></h2>
   <div class="muted sm">${esc(j.client && j.client.name || "")}${j.town ? " · " + esc(j.town) : ""}</div>
@@ -1101,7 +1103,7 @@ function vJobInvoice(j) {
     <div class="grid2">${field("Invoice #", "job.invoice.number", inv.number)}${field("Invoice date", "job.invoice.date", inv.date, { type: "date" })}</div>
     <p class="hint">Due ${inv.date ? addDays(inv.date, S().payTerms) : "-"} (${S().payTerms} days). GST/PST are owed for the period of the invoice date.</p>
   </section>
-  ${j.direct && !c.quoted ? "" : `<section class="card"><h4>Quoted work</h4>${c.q.secs.filter(s => !s.na && s.price).map(s => trow(s.name, s.price)).join("")}${trow("Quoted subtotal", c.quoted, true)}</section>`}
+  ${j.direct ? "" : `<section class="card"><h4>Quoted work</h4>${c.q.secs.filter(s => !s.na && s.price).map(s => trow(s.name, s.price)).join("")}${trow("Quoted subtotal", c.quoted, true)}</section>`}
   <section class="card form"><div class="bar"><h4>${j.direct ? "Invoice lines" : "Change orders & adjustments"}</h4><button class="btn sm" data-action="addChange">${ico("plus")} Add ${j.direct ? "line" : ""}</button></div>
     ${(inv.changes || []).map((ch, i) => `<div class="lrow">${field("Description", "job.invoice.changes." + i + ".desc", ch.desc, { cls: "grow" })}${field("Amount", "job.invoice.changes." + i + ".amount", ch.amount, { type: "number", cls: "w120" })}<button class="icon" data-action="delChange" data-i="${i}" aria-label="Remove">${ico("x")}</button></div>`).join("") || `<p class="muted sm">${j.direct ? "Add what you're billing for, e.g. Home inspection - 123 Main St, $550." : "Extra work the client approved, or allowance credits (negative amounts)."}</p>`}
   </section>
@@ -1409,7 +1411,7 @@ function onInput(e, isChange) {
     if (/^sections\.\d+\.contPct$/.test(path)) { const i = +path.split(".")[1]; j.sections[i].cont = num(val) === null ? null : num(val) / 100; }
     else if (path === "pst") j.pst = val === "yes" ? true : val === "no" ? false : null;
     else setPath(j, path, NUMERIC.test("." + path) && el.type !== "date" ? num(val) : val);
-    if (path === "project" && isChange) { const t = detectType(val, SECDATA()); if (t !== j.type && (j.type === "Custom" || !j.lines.length)) applyType(j, t); if (/inspect/i.test(val) && !j.lines.length) setupInspection(j); }
+    if (path === "project" && isChange) { const t = detectType(val, SECDATA()); if (t !== j.type && (j.type === "Custom" || !j.lines.length)) applyType(j, t); if (/inspect/i.test(val) && !j.lines.length) { if (j.direct) j.line = "Inspection"; else setupInspection(j); } }
     if (path === "type" && isChange) applyType(j, val);
     if (/^lines\.\d+\.item$/.test(path) && isChange) { const li = +path.split(".")[1]; const rt = RATES().find(r => r.name === val); if (rt) { j.lines[li].desc = rt.desc; } }
     saveJob(j);
@@ -1442,6 +1444,8 @@ document.addEventListener("click", async e => {
     else if (act === "sendShare" || act === "sendDrive") await sendToClient(j, a.dataset.kind, act === "sendShare" ? "share" : "drive", a);
     else if (act === "copyMsg") { const m = clientMessage(j, a.dataset.kind); try { await navigator.clipboard.writeText(a.dataset.part === "subject" ? m.subject : m.body); toast("Copied - paste it into your email."); } catch (x) { toast("Couldn't copy - press and hold the text to copy it.", "err"); } }
     else if (act === "markSent") markSent(j, a.dataset.kind, "manual");
+    else if (act === "sendInspector") await sendToInspector(j, a);
+    else if (act === "checkReport") await checkReport(j, a, false);
     else if (act === "setStatus") { j.status = a.dataset.s; saveJob(j); render(); }
     else if (act === "togglePreview") { state.preview = !state.preview; render(); }
     else if (act === "delJob") { await trashJob(a.dataset.id); go("jobs"); }
@@ -1660,7 +1664,7 @@ function sendCard(j, kind) {
 }
 function previewDoc(j, kind) {
   const s = S(), qc = jobCalc(j, s, RATES()), ic = kind === "invoice" ? invoiceCalc(j, s, RATES()) : null;
-  const rows = qc.secs.map((sc, i) => sc.na || !sc.price ? "" : `<tr><td><b>${esc(j.sections[i].name)}</b></td><td class="pre">${esc(j.sections[i].desc || "")}</td><td>${money(sc.price)}</td></tr>`).join("");
+  const rows = kind === "invoice" && j.direct ? "" : qc.secs.map((sc, i) => sc.na || !sc.price ? "" : `<tr><td><b>${esc(j.sections[i].name)}</b></td><td class="pre">${esc(j.sections[i].desc || "")}</td><td>${money(sc.price)}</td></tr>`).join("");
   const tot = kind === "invoice"
     ? trow("Subtotal", ic.subtotal) + (ic.gst ? trow("GST", ic.gst) : "") + (ic.pst ? trow("PST", ic.pst) : "") + trow("Total", ic.total, true) + trow("Paid", -ic.paid) + trow("Balance due", ic.balance, true)
     : trow("Subtotal", qc.subtotal) + (qc.gst ? trow("GST", qc.gst) : "") + (qc.pst ? trow("PST", qc.pst) : "") + trow("Total", qc.total, true);
@@ -1711,6 +1715,73 @@ async function sendToClient(j, kind, how, btn) {
   } catch (err) { toast(mcpMsg(err), "err"); btn.disabled = false; render(); }
 }
 
+// ---------------- Pilon Homes Inspector link ----------------
+// Office drops "PHI-JOB <jobId>.txt" (JSON) in Drive › Pilon Homes Business › Inspector Queue; Inspector's "Get from Office" reads it.
+// Inspector saves "Inspection Report - <job #> - <address>.pdf" in Pilon Homes Business › Inspections › job folder; "Check for report" links it.
+const inspChecked = {};
+const qEsc = s => String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+function inspFallbackDate(j) { return (j.invoice && j.invoice.date) || j.quoteDate || ""; }
+function inspWhen(j) { return j.inspWhen || inspFallbackDate(j); }
+function inspServices(j) {
+  const a = j.direct ? ((j.invoice && j.invoice.changes) || []).map(c => c.desc) : (j.lines || []).map(l => l.desc || l.item);
+  return [...new Set(a.map(x => String(x || "").split(" - ")[0].trim()).filter(Boolean))].slice(0, 12);
+}
+function inspJobPayload(j) {
+  const c = j.client || {};
+  return { kind: "pilon-inspection-job", v: 1, jobId: j.id, number: j.number || "", project: j.project || "Home inspection",
+    client: { name: c.name || "", email: c.email || "", phone: c.phone || "" }, address: j.address || "", town: j.town || "",
+    when: inspWhen(j), services: inspServices(j), driveRoot: (S().folders || {}).root || "", sentAt: new Date().toISOString() };
+}
+function vJobInsp(j) {
+  const I = j.inspector || {}, sent = I.sent, rep = I.report, c = j.client || {};
+  if (mcp && sent && !rep && !inspChecked[j.id]) { inspChecked[j.id] = 1; setTimeout(() => checkReport(j, null, true), 300); }
+  const fb = inspFallbackDate(j);
+  return `<section class="card form"><div class="bar"><h3>Send to Inspector</h3>${sent ? `<span class="chip ok">${sent.queued ? "Waiting to send" : "Sent " + esc(sent.date)}</span>` : ""}</div>
+    <p class="muted sm">Sends the client, address, date and services to Pilon Homes Inspector through Google Drive. Then open Inspector and tap <b>Get from Office</b>.</p>
+    ${field("Inspection date & time", "job.inspWhen", String(j.inspWhen || "").slice(0, 16), { type: "datetime-local" })}
+    ${!j.inspWhen && fb ? `<p class="hint">Blank uses the job date (${esc(fmtDate(fb))}).</p>` : ""}
+    <div class="kv">${kv("Client", esc(c.name || "-"))}${kv("Address", esc([j.address, j.town].filter(Boolean).join(", ") || "-"))}${kv("Services", esc(inspServices(j).join(" · ") || "Home inspection"))}</div>
+    <div class="actions"><button class="btn primary" data-action="sendInspector">${ico("send")} ${sent ? "Send again (updates Inspector)" : "Send to Inspector"}</button><a class="btn ghost" href="#job-${j.id}-details">Edit client & address</a></div>
+    ${mcp ? "" : `<p class="banner warn">Google Drive isn't available in this view.</p>`}
+  </section>
+  <section class="card form"><div class="bar"><h3>Inspection report</h3>${rep ? `<span class="chip ok">In Drive</span>` : ""}</div>
+    ${rep ? `<p><a href="${esc(rep.url)}" target="_blank" rel="noopener">${ico("doc")} ${esc(rep.name)}</a></p><p class="hint">Linked ${esc(new Date(rep.at).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" }))}. If you remake the PDF in Inspector, check again to link the newest copy.</p>`
+      : `<p class="muted sm">${sent ? "When you tap Make PDF & save to Drive in Inspector, the report lands in this job's Inspections folder. Check here to link it to the job." : "Send the job to Inspector first."}</p>`}
+    <div class="actions"><button class="btn" data-action="checkReport" ${sent || rep ? "" : "disabled"}>${ico("drive")} Check for report</button></div>
+  </section>`;
+}
+async function sendToInspector(j, btn) {
+  if (!mcp) { toast("Google Drive isn't available here.", "err"); return; }
+  const c = j.client || {};
+  if (!j.address && !c.name) { toast("Add the client and site address first.", "err"); go("job-" + j.id + "-details"); return; }
+  btn.disabled = true; btn.textContent = "Sending...";
+  try {
+    const folder = await ensureFolder("Inspector Queue", S().folders.root);
+    const res = await mcp.callTool("Google Drive", "create_file", { title: "PHI-JOB " + j.id + ".txt", contentMimeType: "text/plain", textContent: JSON.stringify(inspJobPayload(j)), parentId: folder, disableConversionToGoogleType: true });
+    j.inspector = Object.assign({}, j.inspector, { sent: { at: Date.now(), date: today(), fileId: (res.payload || {}).id || null } });
+    saveJob(j); toast("Sent. In Inspector, tap Get from Office.");
+  } catch (err) { toast(mcpMsg(err), "err"); }
+  render();
+}
+function linkReport(j0, f, quiet, key) {
+  const j = state.jobs.find(x => x.id === j0.id) || j0, was = (j.inspector || {}).report;
+  j.inspector = Object.assign({}, j.inspector, { report: { id: f.id, name: f.title || f.name || key + ".pdf", url: f.viewUrl || f.webViewLink || f.alternateLink || f.url || "https://drive.google.com/file/d/" + f.id + "/view", at: Date.now() } });
+  saveJob(j); if (!quiet || !was) toast("Inspection report found and linked to job " + (j.number || "") + ".");
+}
+const inspReportKey = j => "Inspection Report - " + (j.number || safeName(j.address || ""));
+async function checkReport(j, btn, quiet) {
+  if (!mcp) { if (!quiet) toast("Google Drive isn't available here.", "err"); return; }
+  const key = inspReportKey(j);
+  if (btn) { btn.disabled = true; btn.textContent = "Checking..."; }
+  try {
+    const res = await mcp.callTool("Google Drive", "search_files", { query: `title contains '${qEsc(key)}' and mimeType = 'application/pdf' and trashed = false`, orderBy: "modifiedTime desc", pageSize: 5, excludeContentSnippets: true });
+    const f = ((res.payload && res.payload.files) || [])[0];
+    if (!f) { if (!quiet) toast("No report in Drive yet. Make the PDF in Inspector first."); }
+    else linkReport(j, f, quiet, key);
+  } catch (err) { if (!quiet) toast(mcpMsg(err), "err"); }
+  softRender();
+}
+
 // ---------------- PDF quote / invoice ----------------
 function buildPdf(j, kind) {
   const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit: "pt", format: "letter" });
@@ -1733,7 +1804,7 @@ function buildPdf(j, kind) {
   for (let i = 0; i < 3; i++) { doc.setFont("helvetica", i ? "normal" : "bold"); doc.setFontSize(i ? 9.5 : 10.5); doc.text(String(cl[i] || ""), M, y + 15 + i * 13); doc.text(String(pr[i] || ""), 260, y + 15 + i * 13); }
   y += 62;
   if (kind === "quote" && j.summary) { doc.setFont("helvetica", "bold"); doc.setFontSize(7.5); doc.setTextColor(...grey); doc.text("PROJECT SUMMARY", M, y); doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(...ink); const t = doc.splitTextToSize(j.summary, W - 2 * M); doc.text(t, M, y + 13); y += 18 + t.length * 12; }
-  const body = qc.secs.map((sc, i) => sc.na || !sc.price ? null : [j.sections[i].name, (j.sections[i].desc || "").trim(), money(sc.price)]).filter(Boolean);
+  const body = j.direct ? [] : qc.secs.map((sc, i) => sc.na || !sc.price ? null : [j.sections[i].name, (j.sections[i].desc || "").trim(), money(sc.price)]).filter(Boolean);
   if (body.length || kind === "quote") doc.autoTable({ startY: y + 4, head: [["SECTION", kind === "invoice" ? "WORK COMPLETED" : "DESCRIPTION OF WORK", "PRICE"]], body, theme: "plain", margin: { left: M, right: M },
     headStyles: { fillColor: ink, textColor: 255, fontSize: 8, fontStyle: "bold" }, bodyStyles: { fontSize: 9, textColor: ink, cellPadding: { top: 6, bottom: 6, left: 6, right: 6 } },
     columnStyles: { 0: { cellWidth: 130, fontStyle: "bold" }, 2: { cellWidth: 80, halign: "right", fontStyle: "bold" } },
@@ -2747,7 +2818,7 @@ vSettings = function () {
 async function paintOutbox() {
   const el = document.getElementById("outboxList"); if (!el) return;
   const items = await platform.outboxList();
-  const label = { read: "Claude to read receipt", receiptPhoto: "Receipt photo to Drive", upload: "File to Drive", email: "Email to client" };
+  const label = { read: "Claude to read receipt", receiptPhoto: "Receipt photo to Drive", upload: "File to Drive", email: "Email to client", inspSend: "Job to Inspector" };
   el.innerHTML = items.length ? `<details ${items.some(i => i.attempts) ? "open" : ""}><summary>Waiting to send (${items.length})</summary>${items.map(i => `<div class="tr"><span>${esc(label[i.type] || i.type)}${i.name || i.pdfName ? " - " + esc(i.name || i.pdfName) : ""}${i.lastError ? `<br><span class="sm" style="color:var(--bad)">${esc(i.lastError)}</span>` : ""}</span><span><button class="btn sm ghost" data-action="obRetry" data-k="${i.key}">Retry</button><button class="btn sm ghost" data-action="obDel" data-k="${i.key}">Remove</button></span></div>`).join("")}</details>` : "";
 }
 document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.cfg; if (k) platform.setCfg({ [k]: e.target.value.trim() }); });
@@ -2784,6 +2855,43 @@ function paintPill(s) {
 }
 if ("serviceWorker" in navigator && location.protocol === "https:") (() => { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => { r.update().catch(() => {}); document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") r.update().catch(() => {}); }); navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !window.__reloaded) { window.__reloaded = true; location.reload(); } }); }).catch(() => {}); })();
 platform.start(paintPill).then(boot);
+
+// ---------------- Pilon Homes Inspector link (via the Google script) ----------------
+sendToInspector = async function (j, btn) {
+  const c = j.client || {};
+  if (!j.address && !c.name) { toast("Add the client and site address first.", "err"); go("job-" + j.id + "-details"); return; }
+  if (btn) btn.disabled = true;
+  j.inspector = Object.assign({}, j.inspector, { sent: { at: Date.now(), date: today(), queued: true } });
+  await saveDoc("jobs/" + j.id, j);
+  await platform.queue({ type: "inspSend", jobId: j.id, name: (j.number || "") + " " + (j.project || "") });
+  toast(navigator.onLine ? "Sending to Inspector..." : "Saved. It sends to Inspector when you're back online.");
+  render();
+};
+platform.handlers.inspSend = async it => {
+  const p = "jobs/" + it.jobId, j = platform.getData(p); if (!j) return;
+  let r;
+  try { r = await platform.call("inspSend", { job: inspJobPayload(j) }); }
+  catch (e) { if (/unknown action|inspSend/i.test(String(e && e.message))) throw new Error("Update the Google script (Code.gs) to send to Inspector."); throw e; }
+  const j2 = platform.getData(p) || j;
+  j2.inspector = Object.assign({}, j2.inspector, { sent: { at: Date.now(), date: today(), fileId: r && r.id || null } });
+  await saveDoc(p, j2);
+  toast("Sent to Inspector " + (j2.number || "") + ". In Inspector, tap Get from Office.");
+};
+checkReport = async function (j, btn, quiet) {
+  if (!navigator.onLine) { if (!quiet) toast("Checking for the report needs a connection.", "err"); return; }
+  if (btn) { btn.disabled = true; btn.textContent = "Checking..."; }
+  const key = inspReportKey(j);
+  try {
+    const f = await platform.call("findReport", { key });
+    if (f && f.id) {
+      const p = "jobs/" + j.id, cur = platform.getData(p) || j, was = (cur.inspector || {}).report;
+      cur.inspector = Object.assign({}, cur.inspector, { report: { id: f.id, name: f.name || key + ".pdf", url: f.url || "https://drive.google.com/file/d/" + f.id + "/view", at: Date.now() } });
+      await saveDoc(p, cur); if (!quiet || !was) toast("Inspection report found and linked to job " + (cur.number || "") + ".");
+    }
+    else if (!quiet) toast("No report in Drive yet. Make the PDF in Inspector first.");
+  } catch (e) { if (!quiet) toast(/unknown action|findReport/i.test(String(e && e.message)) ? "Update the Google script (Code.gs) to check for reports." : errMsg(e), "err"); }
+  softRender();
+};
 
 
 </script>
