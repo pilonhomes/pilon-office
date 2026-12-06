@@ -211,6 +211,10 @@ a.banner { text-decoration: none; }
 .sheet { width: min(100%, 560px); max-height: 88vh; overflow-y: auto; border-radius: 18px 18px 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateY(100%); transition: transform .25s cubic-bezier(.2,.8,.2,1); }
 .sheetwrap.on .sheet { transform: none; }
 .rimg img.tonly { width: 160px; max-width: 100%; height: auto; }
+.paybtn { width: 100%; background: #1f7a3a; color: #fff; border-color: #1f7a3a; font-size: 17px; font-weight: 800; padding: 14px; justify-content: center; }
+.paychips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 8px; } .paym { justify-content: center; font-weight: 700; }
+.paidcard { background: #e7f4ea; border-color: #1f7a3a; } .paidbig { color: #1f7a3a; font-size: 18px; font-weight: 800; }
+.banner.ok { background: #e7f4ea; border-color: #1f7a3a; color: #1a5c2c; }
 .clockt { font: 800 34px var(--display); font-stretch: 80%; font-variant-numeric: tabular-nums; line-height: 1.1; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -683,7 +687,7 @@ const NOTES_LIB = {
 let db = null, sample = null, mcp = null, downloads = null;
 const state = {
   settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
-  jobs: [], trash: [], receipts: [], trips: [], ledger: [], hours: [],
+  jobs: [], trash: [], agreements: [], inspPays: [], receipts: [], trips: [], ledger: [], hours: [],
   loaded: { settings: false, jobs: false, receipts: false, trips: false, ledger: false, hours: false },
   offline: false, fy: null, draft: null, filter: { rq: "", rcat: "", rjob: "" }, busy: ""
 };
@@ -693,7 +697,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "17 \u00b7 Nov 26, 2026";
+const APP_VERSION = "18 \u00b7 Dec 5, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -744,9 +748,15 @@ async function boot() {
       const docs = snap.docs.map(d => Object.assign({}, d.data(), { id: d.id }));
       if (col === "jobs") { state.jobs = docs.filter(x => !x.trashed); state.trash = docs.filter(x => x.trashed); purgeTrash(); } else state[col] = docs;
       state.loaded[col] = true;
-      if (col === "jobs") { clearTimeout(timer); if (state.offline === "slow") state.offline = false; }
+      if (col === "jobs") { clearTimeout(timer); if (state.offline === "slow") state.offline = false; if ((state.inspPays || []).length) applyInspectorPayments(); }
       softRender();
     }, e => { toast("Lost connection to your data (" + e.code + "). Reload to reconnect.", "err"); });
+  }
+  for (const col of ["agreements", "inspPays"]) {
+    db.collection(col).onSnapshot(snap => {
+      state[col] = snap.docs.map(d => Object.assign({}, d.data(), { id: d.id }));
+      if (col === "inspPays" && state.loaded.jobs) applyInspectorPayments(); softRender();
+    }, () => {});
   }
   sample = await claude.use("sample");
   mcp = await claude.use("mcp");
@@ -933,7 +943,7 @@ function tile(label, value, sub, cls) { return `<div class="tile ${cls || ""}"><
 function statusChip(s) { const k = (s || "Quoting").toLowerCase().replace(/\s+/g, "-"); return `<span class="chip st-${k}">${esc(s || "Quoting")}</span>`; }
 function jobRow(j) {
   const c = j.invoice ? invoiceCalc(j, S(), RATES()) : jobCalc(j, S(), RATES());
-  return `<a class="row" href="#job-${j.id}"><div><div><b>${esc(j.number)}</b> ${esc(j.project || "")}</div><div class="muted sm">${esc(j.client && j.client.name || "No client yet")} · ${esc(j.line || "")}</div></div><div class="end">${statusChip(j.status)}<div class="amt">${money0(c.subtotal)}</div></div></a>`;
+  return `<a class="row" href="#job-${j.id}"><div><div><b>${esc(j.number)}</b> ${esc(j.project || "")}</div><div class="muted sm">${esc(j.client && j.client.name || "No client yet")} · ${esc(j.line || "")}</div></div><div class="end">${statusChip(j.status)}${j.line === "Inspection" ? (() => { const a = agreementOf(j); return a ? (a.status === "signed" ? `<span class="chip ok">✓ Signed</span>` : `<span class="chip warn">Unsigned</span>`) : ""; })() : ""}<div class="amt">${money0(c.subtotal)}</div></div></a>`;
 }
 function receiptRow(r) {
   const c = receiptCalc(r, S(), CATS);
@@ -970,7 +980,7 @@ function vJob(rest) {
   const [id, tab0] = rest.split("-");
   const j = jobById(id); const tab = tab0 || (j && j.direct ? "invoice" : "estimate");
   if (!j) return loading() ? `<div class="empty"><p>Loading...</p></div>` : `<div class="empty"><p>That job isn't here any more.</p><a class="btn" href="#jobs">Back to jobs</a></div>`;
-  const tabs = (j.direct ? [["details", "1 Client"], ["invoice", "2 Invoice & send"], ["costs", "Costs"]] : [["estimate", "1 Estimate"], ["quote", "2 Quote & send"], ["invoice", "3 Invoice & send"], ["costs", "Costs"], ["details", "Details"]]).concat(j.line === "Inspection" ? [["insp", "Inspector"]] : []);
+  const tabs = (j.direct ? [["details", "1 Client"], ["invoice", "2 Invoice & send"], ["costs", "Costs"]] : [["estimate", "1 Estimate"], ["quote", "2 Quote & send"], ["invoice", "3 Invoice & send"], ["costs", "Costs"], ["details", "Details"]]).concat(j.line === "Inspection" ? [["insp", "Inspection"]] : []);
   const body = tab === "insp" ? vJobInsp(j) : tab === "details" ? vJobDetails(j) : tab === "quote" ? vJobQuote(j) : tab === "costs" ? vJobCosts(j) : tab === "invoice" ? vJobInvoice(j) : vJobEstimate(j);
   return `<div class="bar"><a class="back" href="#jobs">${ico("back")} Jobs</a>${statusChip(j.status)}</div>
   <h2 class="jt">${esc(j.number)} <span>${esc(j.project || "New job")}</span></h2>
@@ -1099,7 +1109,7 @@ function vJobInvoice(j) {
   const inv = j.invoice;
   if (!inv) return `<div class="empty"><p>Turn the quote into an invoice when the work is done. Quoted sections carry over; add change orders, allowance credits and payments.</p><button class="btn primary" data-action="makeInvoice">Create invoice</button></div>`;
   const c = invoiceCalc(j, S(), RATES());
-  return `<section class="card form">
+  return `${vPayCard(j)}<section class="card form">
     <div class="grid2">${field("Invoice #", "job.invoice.number", inv.number)}${field("Invoice date", "job.invoice.date", inv.date, { type: "date" })}</div>
     <p class="hint">Due ${inv.date ? addDays(inv.date, S().payTerms) : "-"} (${S().payTerms} days). GST/PST are owed for the period of the invoice date.</p>
   </section>
@@ -1715,6 +1725,77 @@ async function sendToClient(j, kind, how, btn) {
   } catch (err) { toast(mcpMsg(err), "err"); btn.disabled = false; render(); }
 }
 
+// ---------------- booking confirmation, agreement & payment (inspection jobs) ----------------
+const PAY_METHODS = ["e-Transfer", "Cash", "Cheque", "Credit card", "Other"];
+const agreementOf = j => (state.agreements || []).find(a => a.jobId === j.id || a.id === j.id) || null;
+function jobFee(j) { return j.invoice ? invoiceCalc(j, S(), RATES()).total : jobCalc(j, S(), RATES()).total; }
+function payInfo(j) {
+  if (!j.invoice) return { paid: false, balance: jobFee(j) };
+  const c = invoiceCalc(j, S(), RATES()), last = (j.invoice.payments || []).slice(-1)[0];
+  return { paid: c.total > 0 && c.balance <= 0.005, balance: c.balance, total: c.total, last };
+}
+function vPayCard(j) {
+  const p = payInfo(j);
+  if (p.paid) return `<section class="card paidcard"><div class="bar"><div><div class="paidbig">✓ Payment received</div><div class="sm">${money(p.total)}${p.last ? " · " + esc(p.last.method || "") + " · " + esc(fmtDate(p.last.date)) : ""}</div></div><button class="btn sm ghost" data-action="undoPay">Undo</button></div></section>`;
+  return `<section class="card"><div class="bar"><h3>Payment</h3><span class="sm muted">${money(p.balance)} owing</span></div>
+    ${state.payFor === j.id ? `<p class="sm">How did they pay?</p><div class="paychips">${PAY_METHODS.map(m => `<button class="btn paym" data-action="payGot" data-m="${esc(m)}">${esc(m)}</button>`).join("")}</div><button class="btn sm ghost" data-action="payCancel">Cancel</button>`
+      : `<button class="btn paybtn" data-action="payOpen">${ico("check")} Payment received</button>`}
+  </section>`;
+}
+function vAgreementCard(j) {
+  const a = agreementOf(j), c = j.client || {};
+  const st = !a ? `<span class="chip">Not sent</span>` : a.status === "signed" ? `<span class="chip ok">✓ Signed</span>` : `<span class="chip warn">Waiting for signature</span>`;
+  return `<section class="card form"><div class="bar"><h3>Booking & agreement</h3>${st}</div>
+    ${a && a.status === "signed" ? `<p class="banner ok">✓ Signed by <b>${esc(a.signerName)}</b> on ${esc(a.signedWhen || new Date(a.signedAt).toLocaleString("en-CA"))}. <a href="${esc(a.pdfUrl)}" target="_blank" rel="noopener">Open signed agreement</a></p>` : ""}
+    ${a && a.status !== "signed" ? `<p class="sm muted">Emailed to ${esc(a.sentTo)} ${esc(new Date(a.sentAt).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}. It turns to Signed here as soon as they sign. <a href="#" data-action="copySignLink">Copy signing link</a></p>` : ""}
+    <p class="muted sm">Emails ${esc(c.name || "the client")} a booking confirmation with the Pre-Inspection Agreement PDF attached and a <b>Review & sign</b> link. The signed copy saves to this job's folder in Drive, with the invoice.</p>
+    ${field("Inspection date & time", "job.inspWhen", String(j.inspWhen || "").slice(0, 16), { type: "datetime-local" })}
+    ${field("Client email", "job.client.email", c.email, { type: "email", ph: "client@email.com" })}
+    <div class="kv">${kv("Address", esc([j.address, j.town].filter(Boolean).join(", ") || "-"))}${kv("Fee on the agreement", money(jobFee(j)))}</div>
+    <div class="actions"><button class="btn ${a ? "" : "primary"}" data-action="sendAgreement" ${a && a.status === "signed" ? "disabled" : ""}>${ico("send")} ${a ? "Re-send confirmation & agreement" : "Email confirmation & agreement"}</button></div>
+  </section>`;
+}
+async function sendAgreement(j, btn) { toast("Agreements are sent from the iPhone (Google) version of Pilon Office.", "err"); }
+async function applyInspectorPayments() {
+  for (const p of state.inspPays || []) {
+    const j = state.jobs.find(x => x.id === p.jobId); if (!j) continue;
+    if (j.invoice && (j.invoice.payments || []).some(x => x.ref === p.id)) continue;
+    if (!j.invoice) j.invoice = { number: j.number, date: today(), changes: [], deposit: null, payments: [], notes: "" };
+    if ((j.inspPayRefs || []).includes(p.id)) continue;
+    j.inspPayRefs = (j.inspPayRefs || []).concat(p.id).slice(-20);
+    const bal = invoiceCalc(j, S(), RATES()).balance;
+    if (bal <= 0.005) { const last = (j.invoice.payments || []).slice(-1)[0]; if (last && !last.method) last.method = p.method; await saveDoc("jobs/" + j.id, j); continue; }
+    j.invoice.payments.push({ date: p.date || today(), amount: num(p.amount) !== null ? +p.amount : bal, method: p.method || "Other", ref: p.id, note: "Marked in Inspector" });
+    if (invoiceCalc(j, S(), RATES()).balance <= 0.005) j.status = "Paid"; else if (j.status !== "Paid") j.status = "Invoiced";
+    await saveDoc("jobs/" + j.id, j); toast("Payment from Inspector recorded on " + (j.number || "job") + ".");
+  }
+}
+async function notifyInspectorPayment(j) {} // the Google version tells Inspector
+async function markPaid(j, method) {
+  if (!j.invoice) j.invoice = { number: j.number, date: today(), changes: [], deposit: null, payments: [], notes: "" };
+  const bal = invoiceCalc(j, S(), RATES()).balance;
+  if (bal > 0.005) j.invoice.payments.push({ date: today(), amount: r2(bal), method });
+  j.status = "Paid"; state.payFor = null; await saveDoc("jobs/" + j.id, j);
+  toast("Payment received: " + money(bal) + " by " + method + ".");
+  notifyInspectorPayment(j, { paid: true, method, amount: r2(bal), date: today() });
+  render();
+}
+async function undoPaid(j) {
+  if (!j.invoice || !(j.invoice.payments || []).length) return;
+  j.invoice.payments.pop(); j.status = "Invoiced"; await saveDoc("jobs/" + j.id, j);
+  notifyInspectorPayment(j, { paid: false }); render();
+}
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-action]"); if (!a) return;
+  const act = a.dataset.action, j = curJob(); if (!j) return;
+  if (act === "payOpen") { state.payFor = j.id; render(); }
+  else if (act === "payCancel") { state.payFor = null; render(); }
+  else if (act === "payGot") await markPaid(j, a.dataset.m);
+  else if (act === "undoPay") { if (a.dataset.confirm) await undoPaid(j); else { a.dataset.confirm = 1; a.textContent = "Tap again to undo"; } }
+  else if (act === "sendAgreement") await sendAgreement(j, a);
+  else if (act === "copySignLink") { e.preventDefault(); const ag = agreementOf(j); try { await navigator.clipboard.writeText(ag.link); toast("Signing link copied."); } catch (x) { toast(ag.link); } }
+});
+
 // ---------------- Pilon Homes Inspector link ----------------
 // Office drops "PHI-JOB <jobId>.txt" (JSON) in Drive › Pilon Homes Business › Inspector Queue; Inspector's "Get from Office" reads it.
 // Inspector saves "Inspection Report - <job #> - <address>.pdf" in Pilon Homes Business › Inspections › job folder; "Check for report" links it.
@@ -1730,17 +1811,18 @@ function inspJobPayload(j) {
   const c = j.client || {};
   return { kind: "pilon-inspection-job", v: 1, jobId: j.id, number: j.number || "", project: j.project || "Home inspection",
     client: { name: c.name || "", email: c.email || "", phone: c.phone || "" }, address: j.address || "", town: j.town || "",
-    when: inspWhen(j), services: inspServices(j), driveRoot: (S().folders || {}).root || "", sentAt: new Date().toISOString() };
+    when: inspWhen(j), services: inspServices(j), driveRoot: (S().folders || {}).root || "", sentAt: new Date().toISOString(),
+    payment: (() => { const p = payInfo(j); return p.paid ? { paid: true, at: new Date((p.last && p.last.date ? p.last.date + "T12:00:00" : Date.now())).toISOString(), method: (p.last && p.last.method) || "" } : { paid: false }; })(),
+    agreement: (() => { const a = agreementOf(j); return a && a.status === "signed" ? { signed: true, at: new Date(a.signedAt).toISOString(), by: a.signerName, url: a.pdfUrl } : { signed: false }; })() };
 }
 function vJobInsp(j) {
   const I = j.inspector || {}, sent = I.sent, rep = I.report, c = j.client || {};
   if (mcp && sent && !rep && !inspChecked[j.id]) { inspChecked[j.id] = 1; setTimeout(() => checkReport(j, null, true), 300); }
   const fb = inspFallbackDate(j);
-  return `<section class="card form"><div class="bar"><h3>Send to Inspector</h3>${sent ? `<span class="chip ok">${sent.queued ? "Waiting to send" : "Sent " + esc(sent.date)}</span>` : ""}</div>
+  return `${vAgreementCard(j)}${vPayCard(j)}<section class="card form"><div class="bar"><h3>Send to Inspector</h3>${sent ? `<span class="chip ok">${sent.queued ? "Waiting to send" : "Sent " + esc(sent.date)}</span>` : ""}</div>
     <p class="muted sm">Sends the client, address, date and services to Pilon Homes Inspector through Google Drive. Then open Inspector and tap <b>Get from Office</b>.</p>
-    ${field("Inspection date & time", "job.inspWhen", String(j.inspWhen || "").slice(0, 16), { type: "datetime-local" })}
-    ${!j.inspWhen && fb ? `<p class="hint">Blank uses the job date (${esc(fmtDate(fb))}).</p>` : ""}
-    <div class="kv">${kv("Client", esc(c.name || "-"))}${kv("Address", esc([j.address, j.town].filter(Boolean).join(", ") || "-"))}${kv("Services", esc(inspServices(j).join(" · ") || "Home inspection"))}</div>
+    ${!j.inspWhen && fb ? `<p class="hint">No inspection time set above - it uses the job date (${esc(fmtDate(fb))}).</p>` : ""}
+    <div class="kv">${kv("When", esc(j.inspWhen ? new Date(j.inspWhen).toLocaleString("en-CA", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : fmtDate(fb)))}${kv("Client", esc(c.name || "-"))}${kv("Address", esc([j.address, j.town].filter(Boolean).join(", ") || "-"))}${kv("Services", esc(inspServices(j).join(" · ") || "Home inspection"))}</div>
     <div class="actions"><button class="btn primary" data-action="sendInspector">${ico("send")} ${sent ? "Send again (updates Inspector)" : "Send to Inspector"}</button><a class="btn ghost" href="#job-${j.id}-details">Edit client & address</a></div>
     ${mcp ? "" : `<p class="banner warn">Google Drive isn't available in this view.</p>`}
   </section>
@@ -2618,7 +2700,7 @@ function ico(n) {
   const p = { camera: "M4 8h3l2-3h6l2 3h3v11H4z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", car: "M5 16l1.5-5h11L19 16 M4 16h16v3H4z M7 19v1 M17 19v1 M7.5 13.5h.01 M16.5 13.5h.01",
     plus: "M12 5v14 M5 12h14", back: "M15 6l-6 6 6 6", fwd: "M9 6l6 6-6 6", x: "M6 6l12 12 M18 6L6 18", doc: "M7 3h7l4 4v14H7z M14 3v4h4",
     send: "M4 12l16-8-6 16-3-7z M11 13l9-9", drive: "M8 4h8l5 9-4 7H7l-4-7z M8 4l8 13 M16 4L8 17 M3 13h18", down: "M12 4v11 M7 10l5 5 5-5 M5 20h14", spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z",
-    home: "M4 11l8-7 8 7 M6 10v10h12V10", clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2", jobs: "M4 7h16v12H4z M9 7V5h6v2", receipt: "M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6", report: "M5 20V10 M10 20V4 M15 20v-8 M20 20v-5", gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19 12l2-1-1-3-2 .2-1.3-1.3.2-2-3-1-1 2h-2l-1-2-3 1 .2 2L6.8 7.2 4.8 7l-1 3 2 1v2l-2 1 1 3 2-.2 1.3 1.3-.2 2 3 1 1-2h2l1 2 3-1-.2-2 1.3-1.3 2 .2 1-3-2-1z" }[n] || "";
+    home: "M4 11l8-7 8 7 M6 10v10h12V10", check: "M5 12.5l4.5 4.5L19 7.5", clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2", jobs: "M4 7h16v12H4z M9 7V5h6v2", receipt: "M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6", report: "M5 20V10 M10 20V4 M15 20v-8 M20 20v-5", gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19 12l2-1-1-3-2 .2-1.3-1.3.2-2-3-1-1 2h-2l-1-2-3 1 .2 2L6.8 7.2 4.8 7l-1 3 2 1v2l-2 1 1 3 2-.2 1.3 1.3-.2 2 3 1 1-2h2l1 2 3-1-.2-2 1.3-1.3 2 .2 1-3-2-1z" }[n] || "";
   return `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>`;
 }
 
@@ -2818,7 +2900,7 @@ vSettings = function () {
 async function paintOutbox() {
   const el = document.getElementById("outboxList"); if (!el) return;
   const items = await platform.outboxList();
-  const label = { read: "Claude to read receipt", receiptPhoto: "Receipt photo to Drive", upload: "File to Drive", email: "Email to client", inspSend: "Job to Inspector" };
+  const label = { read: "Claude to read receipt", receiptPhoto: "Receipt photo to Drive", upload: "File to Drive", email: "Email to client", inspSend: "Job to Inspector", inspStatus: "Payment status to Inspector" };
   el.innerHTML = items.length ? `<details ${items.some(i => i.attempts) ? "open" : ""}><summary>Waiting to send (${items.length})</summary>${items.map(i => `<div class="tr"><span>${esc(label[i.type] || i.type)}${i.name || i.pdfName ? " - " + esc(i.name || i.pdfName) : ""}${i.lastError ? `<br><span class="sm" style="color:var(--bad)">${esc(i.lastError)}</span>` : ""}</span><span><button class="btn sm ghost" data-action="obRetry" data-k="${i.key}">Retry</button><button class="btn sm ghost" data-action="obDel" data-k="${i.key}">Remove</button></span></div>`).join("")}</details>` : "";
 }
 document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.cfg; if (k) platform.setCfg({ [k]: e.target.value.trim() }); });
@@ -2891,6 +2973,36 @@ checkReport = async function (j, btn, quiet) {
     else if (!quiet) toast("No report in Drive yet. Make the PDF in Inspector first.");
   } catch (e) { if (!quiet) toast(/unknown action|findReport/i.test(String(e && e.message)) ? "Update the Google script (Code.gs) to check for reports." : errMsg(e), "err"); }
   softRender();
+};
+
+// ---------------- booking confirmation & Pre-Inspection Agreement (via the Google script) ----------------
+sendAgreement = async function (j, btn) {
+  const c = j.client || {}, email = String(c.email || "").trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("Add the client's email first.", "err"); return; }
+  if (!j.address) { toast("Add the property address on the Client tab first.", "err"); return; }
+  if (!navigator.onLine) { toast("Sending the agreement needs a connection.", "err"); return; }
+  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.innerHTML = ico("send") + " Tap again to email " + esc(email); return; }
+  btn.disabled = true; btn.textContent = "Sending...";
+  const s = S();
+  try {
+    await platform.call("agreementSend", {
+      job: { id: j.id, number: j.number, clientName: c.name || "", clientEmail: email, address: [j.address, j.town].filter(Boolean).join(", "), when: j.inspWhen || inspFallbackDate(j), price: jobFee(j) },
+      folder: pathOf("Quotes & Invoices", jobFolderName(j.number)), webAppUrl: platform.cfg.url,
+      bizName: s.bizName, bizPhone: s.phone, fromName: s.shareholders[0] || "", replyTo: s.email || undefined,
+      payNote: s.etransfer ? "Payment is due at or before the inspection - e-Transfer to " + s.etransfer + " or cash/cheque on site." : "Payment is due at or before the inspection."
+    }, 90000);
+    if (["Quoting", "Quote sent"].includes(j.status || "Quoting")) { j.status = "Accepted"; await saveDoc("jobs/" + j.id, j); }
+    toast("Sent to " + email + ". It shows Signed here as soon as they sign.");
+    platform.syncSoon(500);
+  } catch (e) { toast(/unknown action|agreementSend/i.test(String(e && e.message)) ? "Update the Google script (Code.gs) to send agreements." : errMsg(e), "err"); }
+  render();
+};
+notifyInspectorPayment = async function (j, pay) {
+  await platform.queue({ type: "inspStatus", jobId: j.id, name: (j.number || "") + " payment", patch: { number: j.number, payment: Object.assign({}, pay, { at: new Date().toISOString() }) } });
+};
+platform.handlers.inspStatus = async it => {
+  try { await platform.call("inspStatus", { jobId: it.jobId, patch: it.patch }); }
+  catch (e) { if (/unknown action|inspStatus/i.test(String(e && e.message))) throw new Error("Update the Google script (Code.gs) to tell Inspector about payments."); throw e; }
 };
 
 
