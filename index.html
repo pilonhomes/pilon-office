@@ -161,7 +161,7 @@ nav.nav a.on { color: var(--accent); }
 .improw { cursor: pointer; } .improw input { width: 20px; height: 20px; margin-right: 10px; flex: none; } .improw.dim { opacity: .55; }
 .filebtn { display: inline-flex; margin-top: 6px; }
 .check { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 14px; }
-.wgrid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.wgrid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .w { position: relative; min-width: 0; display: grid; }
 .w > .card, .w > .tile, .w > .big { margin: 0; height: 100%; }
 .w-s { grid-column: span 2; } .w-m { grid-column: span 3; } .w-t { grid-column: span 4; } .w-l { grid-column: span 6; }
@@ -172,7 +172,12 @@ nav.nav a.on { color: var(--accent); }
 .w-s > .tile .tv { font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-s > .tile .ts { font-size: 11px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .w-s > .card { padding: 10px; font-size: 13px; overflow: hidden; }
-.w { min-width: 0; }
+.w { min-width: 0; max-width: 100%; }
+.w > .card, .w > .tile, .w > .big, .w > .clock, .w > section { min-width: 0; max-width: 100%; width: 100%; box-sizing: border-box; }
+.w-s > .big span { overflow-wrap: anywhere; hyphens: auto; }
+.w-s > .card, .w-s > section { overflow: hidden; overflow-wrap: anywhere; }
+.w-s > .card .btn, .w-s > section .btn { padding-left: 8px; padding-right: 8px; white-space: normal; }
+.w-s > .card .row, .w-s > section .row { flex-wrap: wrap; }
 .w-l > .big { min-height: 76px; }
 
 .wgrid.editing .w { touch-action: none; cursor: grab; animation: jiggle .26s ease-in-out infinite alternate; }
@@ -740,7 +745,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "21 \u00b7 Dec 7, 2026";
+const APP_VERSION = "22 \u00b7 Dec 7, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
