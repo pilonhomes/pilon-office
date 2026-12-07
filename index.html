@@ -178,6 +178,13 @@ nav.nav a.on { color: var(--accent); }
 .editbar { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
 .addw { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .hint.center { text-align: center; }
+.svc { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.svc .check { flex: 1; margin: 0; } .svc:not(.on) .w90 { opacity: .55; }
+.w90 { width: 90px; flex: none; text-align: right; } .w60 { width: 56px; flex: none; text-align: center; } .grow { flex: 1; min-width: 0; }
+.person { border-left: 3px solid var(--line); padding: 4px 0 6px 10px; margin: 8px 0; }
+.actions.sticky { position: sticky; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 5; padding: 8px 0; }
+.big1 { width: 100%; padding: 15px; font-size: 16.5px; }
+.big.primary { background: var(--accent); color: #fff; }
 .pill { font: 600 11.5px var(--body); padding: 4px 9px; border-radius: 99px; background: var(--soft); color: var(--muted); white-space: nowrap; }
 .pill.ok { color: var(--ok); } .pill.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); } .pill.bad { color: #fff; background: var(--bad); }
 a.banner { text-decoration: none; }
@@ -250,6 +257,7 @@ const DEFAULT_SETTINGS = {
   hourly: 85, helper: 45, markup: 0.15, contingency: 0.10, gst: 0.05, pst: 0.06,
   mile1: 0.73, mile2: 0.67, minCharge: 170, validDays: 30, deposit: 0.30, roundTo: 25,
   payTerms: 15, timeRate: 80, fyStart: 1, pstOnInspections: false, taxFrom: "",
+  inspServices: [{ name: "Residential Inspection", price: 450, on: true }, { name: "Walkthrough", price: 100 }, { name: "Acreage Inspection", price: 450 }, { name: "Additional Suite", price: 300 }, { name: "Detached Garage Inspection", price: 90 }, { name: "Septic System Assessment", price: 135 }, { name: "Well System Assessment", price: 135 }, { name: "Printed Report", price: 10 }],
   shareholders: ["Kirk", "Shareholder 2"],
   rateEdits: {}, customRates: [],
   folders: {
@@ -697,7 +705,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "18 \u00b7 Dec 5, 2026";
+const APP_VERSION = "19 \u00b7 Dec 6, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -793,6 +801,7 @@ function viewHtml(r) {
     else if (r.startsWith("hour-")) html = vHourEdit(r.slice(5));
     else if (r === "reports") html = vReports();
     else if (r === "trash") html = vTrash();
+    else if (r === "book") html = vBook();
     else if (r === "import") html = vImport();
     else if (r === "settings") html = vSettings();
     else html = vHome();
@@ -802,7 +811,7 @@ function viewHtml(r) {
 function render() {
   if (homeDrag || combo || pager) { pendingRender = true; return; }
   const r = route();
-  const tab = (r.startsWith("job") || r === "trash" || r === "import") ? "jobs" : r.startsWith("receipt") ? "receipts" : (r.startsWith("trip") || r.startsWith("hour")) ? "mileage" : r;
+  const tab = (r.startsWith("job") || r === "trash" || r === "import" || r === "book") ? "jobs" : r.startsWith("receipt") ? "receipts" : (r.startsWith("trip") || r.startsWith("hour")) ? "mileage" : r;
   document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("on", a.dataset.tab === tab));
   let html = viewHtml(r);
   if (state.offline === "slow") html = `<div class="banner warn">Still connecting to your data... it may be out of date until it loads.</div>` + html;
@@ -826,7 +835,7 @@ const loading = () => !state.loaded.jobs && !state.offline;
 
 // ---------------- HOME ----------------
 const HOME_W = {
-  snap: ["Snap receipt", "l"], trip: ["Log trip", "s"], quote: ["New quote", "s"], invoice: ["New invoice", "s"], work: ["Jobs in progress", "l"],
+  snap: ["Snap receipt", "m"], book: ["Book inspection", "m"], trip: ["Log trip", "s"], quote: ["New quote", "s"], invoice: ["New invoice", "s"], work: ["Jobs in progress", "l"],
   revenue: ["Revenue", "m"], expenses: ["Expenses", "m"], net: ["Net", "m"], gst: ["GST owing", "m"], pst: ["PST owing", "m"], km: ["Business km", "m"],
   open: ["Open jobs", "l"], unpaid: ["Waiting on payment", "l"], receipts: ["Recent receipts", "l"]
 };
@@ -834,7 +843,7 @@ const HOME_DEFAULT = Object.keys(HOME_W);
 let homeEdit = false, homeDrag = null;
 function homeLayout() {
   const hidden = S().homeHidden || [], o = (S().homeOrder || []).filter(k => HOME_W[k] && !hidden.includes(k));
-  HOME_DEFAULT.forEach(k => { if (!o.includes(k) && !hidden.includes(k)) o.push(k); });
+  HOME_DEFAULT.forEach((k, n) => { if (!o.includes(k) && !hidden.includes(k)) o.splice(Math.min(n, o.length), 0, k); });
   return { order: o, hidden: hidden.filter(k => HOME_W[k]) };
 }
 function vHome() {
@@ -845,6 +854,7 @@ function vHome() {
   const recent = state.receipts.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 5);
   const W = {
     snap: () => `<button class="big primary" data-action="snap">${ico("camera")}<span>Snap receipt</span></button>`,
+    book: () => `<button class="big primary" data-action="bookNew">${ico("plus")}<span>Book inspection</span></button>`,
     trip: () => `<button class="big" data-action="newTrip">${ico("car")}<span>Log trip</span></button>`,
     quote: () => `<button class="big" data-action="newJob">${ico("plus")}<span>New quote</span></button>`,
     invoice: () => `<button class="big" data-action="newInvoice">${ico("doc")}<span>New invoice</span></button>`,
@@ -957,7 +967,7 @@ function vJobs() {
   const groups = { Open: ["Quoting", "Quote sent", "Accepted", "In progress"], "Quotes out": ["Quote sent"], Unpaid: ["Invoiced"], Paid: ["Paid"], All: null };
   let list = state.jobs.slice().sort((a, b) => (b.number || "").localeCompare(a.number || ""));
   if (groups[f]) list = list.filter(j => groups[f].includes(j.status || "Quoting"));
-  return `<div class="bar"><h2>Quotes & Jobs</h2><div class="btns"><button class="btn" data-action="newInvoice">${ico("doc")} Invoice only</button><button class="btn primary" data-action="newJob">${ico("plus")} New quote</button></div></div>
+  return `<div class="bar"><h2>Quotes & Jobs</h2><div class="btns"><button class="btn primary" data-action="bookNew">${ico("plus")} Book inspection</button><button class="btn" data-action="newInvoice">${ico("doc")} Invoice only</button><button class="btn primary" data-action="newJob">${ico("plus")} New quote</button></div></div>
   <div class="chips">${Object.keys(groups).map(k => `<button class="chipbtn ${k === f ? "on" : ""}" data-action="jfilter" data-f="${k}">${k}</button>`).join("")}</div>
   ${list.length ? `<section class="card">${list.map(swipeRow).join("")}</section><p class="hint">Swipe a job left to delete it. Deleted jobs can be restored for 30 days.</p>` : state.jobs.length ? `<p class="muted pad">Nothing in "${f}".</p>` : `<div class="empty"><p>Every quote starts as a job: build the estimate, send the quote, then invoice it when the work is done. Receipts and mileage attach to it too.</p><button class="btn primary" data-action="newJob">Start a quote</button></div>`}
   <div class="actions"><a class="btn ghost" href="#import">${ico("down")} Import from Spectora</a>${state.trash.length ? `<a class="btn ghost" href="#trash">${ico("x")} Recently deleted (${state.trash.length})</a>` : ""}</div>`;
@@ -1296,6 +1306,7 @@ function vSettings() {
     <p class="hint">Quotes and invoices dated before this charge no GST or PST - for work you did before you were registered. Leave blank once it doesn't matter.</p>
     <label class="check"><input type="checkbox" data-bind="set.pstOnInspections" ${s.pstOnInspections ? "checked" : ""}> Charge PST on home inspections (confirm with Saskatchewan Finance)</label>
   </section>
+  ${vInspServices()}
   ${secEditor()}
   <section class="card form"><h4>Rates</h4>
     <input type="search" placeholder="Search ${rates.length} rate items to edit..." data-filter="rateq" value="${esc(state.filter.rateq || "")}" aria-label="Search rates">
@@ -1404,11 +1415,17 @@ function onInput(e, isChange) {
   }
   if (root === "newrate") { state.newrate = state.newrate || {}; state.newrate[path] = val; return; }
   if (root === "set") {
+    if (path.startsWith("inspServices.")) { setPath(S(), path, el.type === "number" ? num(val) : val); saveSettings(); return; }
     if (path === "shareholdersTxt") { S().shareholders = val.split(",").map(x => x.trim()).filter(Boolean); }
     else if (path.endsWith("%")) S()[path.slice(0, -1)] = (num(val) || 0) / 100;
     else if (el.type === "number" || path === "fyStart") S()[path] = num(val);
     else S()[path] = val;
     saveSettings(); if (isChange) setTimeout(render, 0); return;
+  }
+  if (root === "book") {
+    if (!state.book) return;
+    setPath(state.book, path, el.type === "checkbox" ? el.checked : /^(mileage|km|built|sqft)$|\.(price|qty)$/.test(path) ? num(val) : val);
+    if (isChange && (el.type === "checkbox" || el.type === "number" || el.tagName === "SELECT")) setTimeout(render, 0); return;
   }
   if (root === "draft") {
     if (!state.draft) return;
@@ -1725,6 +1742,100 @@ async function sendToClient(j, kind, how, btn) {
   } catch (err) { toast(mcpMsg(err), "err"); btn.disabled = false; render(); }
 }
 
+// ---------------- Book an inspection (one screen, one tap) ----------------
+// Fill in the house, people, services and agents, tap Save inspection: the job and invoice are made,
+// the client gets the confirmation + agreement + invoice, and the job goes to Inspector.
+function blankBooking() {
+  const sv = (S().inspServices || []).map(x => ({ name: x.name, price: x.price, on: !!x.on, qty: 1 }));
+  return { when: "", address: "", town: "", built: "", sqft: "", foundation: "", client: { name: "", email: "", phone: "" }, people: [], services: sv, mileage: null, km: null,
+    buyer: { name: "", agency: "", email: "", phone: "" }, seller: { name: "", agency: "", email: "", phone: "" }, showSeller: false, sendEmail: true, sendInspector: true };
+}
+function bookingLines(b) {
+  return b.services.filter(x => x.on && num(x.price) !== null).map(x => ({ desc: x.name + (num(x.qty) > 1 ? " x" + x.qty : ""), amount: r2(+x.price * (num(x.qty) || 1)) }))
+    .concat(num(b.mileage) ? [{ desc: "Mileage", amount: r2(+b.mileage) }] : []);
+}
+function vBook() {
+  const b = state.book || (state.book = blankBooking());
+  const lines = bookingLines(b), d = String(b.when || "").slice(0, 10) || today();
+  const fake = { direct: true, line: "Inspection", quoteDate: d, sections: [], lines: [], invoice: { date: d, changes: lines, payments: [] } }, c = invoiceCalc(fake, S(), RATES());
+  const bf = (label, path, v, o) => field(label, "book." + path, v, o);
+  const person = (p, i) => `<div class="person"><div class="grid2">${bf("Name", "people." + i + ".name", p.name)}${bf("Relationship", "people." + i + ".role", p.role || "Co-buyer", { type: "select", options: ["Co-buyer", "Spouse / partner", "Family", "Other"] })}</div>
+    <div class="grid2">${bf("Email", "people." + i + ".email", p.email, { type: "email" })}${bf("Phone", "people." + i + ".phone", p.phone, { type: "tel" })}</div><button class="btn sm ghost" data-action="bkDelPerson" data-i="${i}">${ico("x")} Remove</button></div>`;
+  const agent = (role, a) => `<div class="grid2">${bf("Name", role + ".name", a.name)}${bf("Brokerage", role + ".agency", a.agency)}</div><div class="grid2">${bf("Email", role + ".email", a.email, { type: "email" })}${bf("Phone", role + ".phone", a.phone, { type: "tel" })}</div>`;
+  return `<div class="bar"><a class="back" href="#jobs">${ico("back")} Jobs</a></div><h2>Book an inspection</h2>
+  <section class="card form"><h4>When & where</h4>
+    ${bf("Date & time", "when", b.when, { type: "datetime-local" })}
+    ${bf("Property address", "address", b.address, { ph: "e.g. 342 Bernard Bay" })}
+    <div class="grid2">${bf("Town", "town", b.town, { ph: "Prince Albert" })}${bf("Foundation", "foundation", b.foundation, { type: "select", options: ["", "Basement", "Crawlspace", "Slab", "Piles / other"] })}</div>
+    <div class="grid2">${bf("Year built", "built", b.built, { type: "number" })}${bf("Size (sq ft)", "sqft", b.sqft, { type: "number" })}</div>
+  </section>
+  <section class="card form"><h4>Client</h4>
+    ${bf("Name", "client.name", b.client.name)}
+    <div class="grid2">${bf("Email", "client.email", b.client.email, { type: "email" })}${bf("Phone", "client.phone", b.client.phone, { type: "tel" })}</div>
+    ${b.people.map(person).join("")}
+    <button class="btn sm" data-action="bkAddPerson">${ico("plus")} Add person</button>
+    ${b.people.length ? `<p class="hint">Everyone with an email gets a copy of the confirmation. The client named above signs for all, as the agreement says.</p>` : ""}
+  </section>
+  <section class="card form"><h4>Services</h4>
+    ${b.services.map((x, i) => `<div class="svc ${x.on ? "on" : ""}"><label class="check"><input type="checkbox" data-bksvc="${i}" ${x.on ? "checked" : ""}> ${esc(x.name)}</label>${x.on && /suite/i.test(x.name) ? `<input class="w60" type="number" inputmode="numeric" min="1" data-bind="book.services.${i}.qty" value="${esc(x.qty || 1)}" aria-label="How many">` : ""}<input class="w90" type="number" inputmode="decimal" step="any" data-bind="book.services.${i}.price" value="${esc(x.price ?? "")}" aria-label="${esc(x.name)} price"></div>`).join("")}
+    <div class="grid2">${bf("Mileage charge $", "mileage", b.mileage, { type: "number", ph: "0" })}${bf("Round-trip km (your log)", "km", b.km, { type: "number", ph: "optional" })}</div>
+    <div class="totals">${trow("Subtotal", c.subtotal)}${c.gst ? trow("GST", c.gst) : ""}${c.pst ? trow("PST", c.pst) : ""}${trow("Total", c.total, true)}</div>
+    <p class="hint">Change the list and standard prices in Settings › Inspection services.</p>
+  </section>
+  <section class="card form"><h4>Buyer's agent</h4>${agent("buyer", b.buyer)}
+    ${b.showSeller ? `<h4>Seller's agent</h4>${agent("seller", b.seller)}` : `<button class="btn sm ghost" data-action="bkSeller">${ico("plus")} Add seller's agent</button>`}
+  </section>
+  <section class="card form"><h4>When I save</h4>
+    <label class="check"><input type="checkbox" data-bind="book.sendEmail" ${b.sendEmail ? "checked" : ""}> Email the client the confirmation, Pre-Inspection Agreement to sign, and invoice</label>
+    <label class="check"><input type="checkbox" data-bind="book.sendInspector" ${b.sendInspector ? "checked" : ""}> Set up the report in Pilon Homes Inspector</label>
+  </section>
+  <div class="actions sticky"><button class="btn primary big1" data-action="bkSave">${ico("check")} Save inspection</button></div>`;
+}
+async function saveBooking(btn) {
+  const b = state.book; if (!b) return;
+  if (!b.address.trim()) { toast("Add the property address.", "err"); return; }
+  if (!b.client.name.trim()) { toast("Add the client's name.", "err"); return; }
+  if (b.sendEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.client.email.trim())) { toast("Add the client's email, or untick the email option.", "err"); return; }
+  const lines = bookingLines(b); if (!lines.length) { toast("Pick at least one service.", "err"); return; }
+  btn.disabled = true;
+  const date = String(b.when || "").slice(0, 10) || today(), id = uid(), number = nextJobNumber(date);
+  const split = n => { const p = String(n || "").trim().split(/\s+/); return { first: p[0] || "", last: p.slice(1).join(" ") }; };
+  const ag = a => a.name.trim() || a.email.trim() ? Object.assign(split(a.name), { agency: a.agency.trim(), email: a.email.trim(), phone: a.phone.trim() }) : null;
+  const job = { id, number, status: "Accepted", line: "Inspection", type: "Custom", direct: true, project: (b.services.find(x => x.on) || {}).name || "Home inspection",
+    client: { name: b.client.name.trim(), email: b.client.email.trim(), phone: b.client.phone.trim() }, people: b.people.filter(p => p.name || p.email).map(p => ({ name: p.name.trim(), email: (p.email || "").trim(), phone: (p.phone || "").trim(), role: p.role || "Co-buyer" })),
+    address: b.address.trim(), town: b.town.trim(), inspWhen: b.when || "", quoteDate: date, facts: { built: b.built || "", sqft: b.sqft || "", foundation: b.foundation || "" },
+    agents: { buyer: ag(b.buyer), seller: b.showSeller ? ag(b.seller) : null }, summary: "", sections: [], lines: [], supplied: "", excluded: "", assumptions: "", extraTerms: "", created: Date.now(), booked: Date.now(),
+    invoice: { number, date, changes: lines.map((l, i) => i ? l : Object.assign({}, l, { desc: l.desc + " - " + [b.address.trim(), b.town.trim()].filter(Boolean).join(", ") })), deposit: null, payments: [], notes: "" } };
+  state.jobs.push(job); await saveDoc("jobs/" + id, job);
+  if (num(b.km)) { const t = { id: uid(), date, vehicle: "Personal vehicle", driver: S().shareholders[0] || "", from: ((S().address || "").split(",")[1] || "Home").trim(), to: [job.address, job.town].filter(Boolean).join(", "), purpose: "Home inspection - round trip", job: number, line: "Inspection", km: +b.km, odoStart: "", odoEnd: "", created: Date.now() }; state.trips.push(t); await saveDoc("trips/" + t.id, t); }
+  await afterBooking(job, b);
+  state.book = null; go("job-" + id + "-insp");
+}
+async function afterBooking(job, b) { toast("Inspection saved. Sending to the client and Inspector works in the iPhone (Google) version."); }
+document.addEventListener("change", e => { const i = e.target.dataset && e.target.dataset.bksvc; if (i !== undefined && state.book) { state.book.services[+i].on = e.target.checked; render(); } });
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-action]"); if (!a) return; const act = a.dataset.action, b = state.book;
+  if (act === "bookNew") { state.book = blankBooking(); go("book"); }
+  else if (!b) return;
+  else if (act === "bkAddPerson") { b.people.push({ name: "", email: "", phone: "", role: "Co-buyer" }); render(); }
+  else if (act === "bkDelPerson") { b.people.splice(+a.dataset.i, 1); render(); }
+  else if (act === "bkSeller") { b.showSeller = true; render(); }
+  else if (act === "bkSave") await saveBooking(a);
+});
+// Settings: inspection services & standard prices
+function vInspServices() {
+  const L = S().inspServices || [];
+  return `<section class="card form"><h4>Inspection services</h4><p class="hint">These show as tick boxes when you book an inspection. Ticked ones here start ticked.</p>
+    ${L.map((x, i) => `<div class="lrow"><input type="checkbox" data-svcdef="${i}" ${x.on ? "checked" : ""} aria-label="Ticked by default"><input class="grow" data-bind="set.inspServices.${i}.name" value="${esc(x.name)}" aria-label="Service name"><input class="w90" type="number" inputmode="decimal" step="any" data-bind="set.inspServices.${i}.price" value="${esc(x.price ?? "")}" aria-label="Price"><button class="icon" data-action="svcDel" data-i="${i}" aria-label="Remove">${ico("x")}</button></div>`).join("")}
+    <button class="btn sm" data-action="svcAdd">${ico("plus")} Add service</button></section>`;
+}
+document.addEventListener("change", e => { const i = e.target.dataset && e.target.dataset.svcdef; if (i !== undefined) { S().inspServices[+i].on = e.target.checked; saveSettings(); } });
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-action]"); if (!a) return;
+  if (a.dataset.action === "svcAdd") { S().inspServices = (S().inspServices || []).concat({ name: "New service", price: null }); saveSettings(); render(); }
+  else if (a.dataset.action === "svcDel") { S().inspServices.splice(+a.dataset.i, 1); saveSettings(); render(); }
+});
+
 // ---------------- booking confirmation, agreement & payment (inspection jobs) ----------------
 const PAY_METHODS = ["e-Transfer", "Cash", "Cheque", "Credit card", "Other"];
 const agreementOf = j => (state.agreements || []).find(a => a.jobId === j.id || a.id === j.id) || null;
@@ -1805,13 +1916,14 @@ function inspFallbackDate(j) { return (j.invoice && j.invoice.date) || j.quoteDa
 function inspWhen(j) { return j.inspWhen || inspFallbackDate(j); }
 function inspServices(j) {
   const a = j.direct ? ((j.invoice && j.invoice.changes) || []).map(c => c.desc) : (j.lines || []).map(l => l.desc || l.item);
-  return [...new Set(a.map(x => String(x || "").split(" - ")[0].trim()).filter(Boolean))].slice(0, 12);
+  return [...new Set(a.map(x => String(x || "").split(" - ")[0].trim()).filter(x => x && !/^(mileage|travel|printed report)/i.test(x)))].slice(0, 12);
 }
 function inspJobPayload(j) {
   const c = j.client || {};
   return { kind: "pilon-inspection-job", v: 1, jobId: j.id, number: j.number || "", project: j.project || "Home inspection",
     client: { name: c.name || "", email: c.email || "", phone: c.phone || "" }, address: j.address || "", town: j.town || "",
     when: inspWhen(j), services: inspServices(j), driveRoot: (S().folders || {}).root || "", sentAt: new Date().toISOString(),
+    facts: j.facts || null, agents: j.agents || null, people: j.people || [],
     payment: (() => { const p = payInfo(j); return p.paid ? { paid: true, at: new Date((p.last && p.last.date ? p.last.date + "T12:00:00" : Date.now())).toISOString(), method: (p.last && p.last.method) || "" } : { paid: false }; })(),
     agreement: (() => { const a = agreementOf(j); return a && a.status === "signed" ? { signed: true, at: new Date(a.signedAt).toISOString(), by: a.signerName, url: a.pdfUrl } : { signed: false }; })() };
 }
@@ -2900,7 +3012,7 @@ vSettings = function () {
 async function paintOutbox() {
   const el = document.getElementById("outboxList"); if (!el) return;
   const items = await platform.outboxList();
-  const label = { read: "Claude to read receipt", receiptPhoto: "Receipt photo to Drive", upload: "File to Drive", email: "Email to client", inspSend: "Job to Inspector", inspStatus: "Payment status to Inspector" };
+  const label = { read: "Claude to read receipt", receiptPhoto: "Receipt photo to Drive", upload: "File to Drive", email: "Email to client", inspSend: "Job to Inspector", inspStatus: "Payment status to Inspector", booking: "Booking email to client" };
   el.innerHTML = items.length ? `<details ${items.some(i => i.attempts) ? "open" : ""}><summary>Waiting to send (${items.length})</summary>${items.map(i => `<div class="tr"><span>${esc(label[i.type] || i.type)}${i.name || i.pdfName ? " - " + esc(i.name || i.pdfName) : ""}${i.lastError ? `<br><span class="sm" style="color:var(--bad)">${esc(i.lastError)}</span>` : ""}</span><span><button class="btn sm ghost" data-action="obRetry" data-k="${i.key}">Retry</button><button class="btn sm ghost" data-action="obDel" data-k="${i.key}">Remove</button></span></div>`).join("")}</details>` : "";
 }
 document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.cfg; if (k) platform.setCfg({ [k]: e.target.value.trim() }); });
@@ -2976,26 +3088,52 @@ checkReport = async function (j, btn, quiet) {
 };
 
 // ---------------- booking confirmation & Pre-Inspection Agreement (via the Google script) ----------------
+function agreementReq(j, inv) {
+  const s = S(), c = j.client || {};
+  return {
+    job: { id: j.id, number: j.number, clientName: c.name || "", clientEmail: String(c.email || "").trim(), address: [j.address, j.town].filter(Boolean).join(", "), when: j.inspWhen || inspFallbackDate(j), price: jobFee(j) },
+    cc: (j.people || []).map(p => String(p.email || "").trim()).filter(e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)),
+    folder: pathOf("Quotes & Invoices", jobFolderName(j.number)), webAppUrl: platform.cfg.url,
+    bizName: s.bizName, bizPhone: s.phone, fromName: s.shareholders[0] || "", replyTo: s.email || undefined,
+    invoicePdfBase64: inv ? inv.base64 : undefined, invoicePdfName: inv ? inv.name : undefined,
+    payNote: (s.etransfer ? "Payment is due at or before the inspection - e-Transfer to " + s.etransfer + ", or cash/cheque on site." : "Payment is due at or before the inspection.")
+  };
+}
+async function invoiceAttachment(j) {
+  if (!j.invoice || !window.jspdf) return null;
+  try { const blob = buildPdf(j, "invoice"); return { base64: await platform.b64(blob), name: pdfName(j, "invoice") }; } catch (e) { return null; }
+}
+async function sendBookingEmail(j) {
+  const inv = await invoiceAttachment(j);
+  let r;
+  try { r = await platform.call("agreementSend", agreementReq(j, inv), 120000); }
+  catch (e) { if (/unknown action|agreementSend/i.test(String(e && e.message))) throw new Error("Update the Google script (Code.gs) to send agreements."); throw e; }
+  const p = "jobs/" + j.id, j2 = platform.getData(p) || j;
+  if (j2.invoice && inv) { j2.invoice.sent = { date: today(), how: "email" }; if (r && r.invoiceUrl) j2.invoice.file = { id: r.invoiceId, url: r.invoiceUrl, name: inv.name }; }
+  if (["Quoting", "Quote sent"].includes(j2.status || "Quoting")) j2.status = "Accepted";
+  await saveDoc(p, j2); platform.syncSoon(500);
+  return { email: (j.client || {}).email, invoice: !!inv };
+}
 sendAgreement = async function (j, btn) {
   const c = j.client || {}, email = String(c.email || "").trim();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("Add the client's email first.", "err"); return; }
   if (!j.address) { toast("Add the property address on the Client tab first.", "err"); return; }
-  if (!navigator.onLine) { toast("Sending the agreement needs a connection.", "err"); return; }
+  if (!navigator.onLine) { toast("Sending needs a connection.", "err"); return; }
   if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.innerHTML = ico("send") + " Tap again to email " + esc(email); return; }
   btn.disabled = true; btn.textContent = "Sending...";
-  const s = S();
-  try {
-    await platform.call("agreementSend", {
-      job: { id: j.id, number: j.number, clientName: c.name || "", clientEmail: email, address: [j.address, j.town].filter(Boolean).join(", "), when: j.inspWhen || inspFallbackDate(j), price: jobFee(j) },
-      folder: pathOf("Quotes & Invoices", jobFolderName(j.number)), webAppUrl: platform.cfg.url,
-      bizName: s.bizName, bizPhone: s.phone, fromName: s.shareholders[0] || "", replyTo: s.email || undefined,
-      payNote: s.etransfer ? "Payment is due at or before the inspection - e-Transfer to " + s.etransfer + " or cash/cheque on site." : "Payment is due at or before the inspection."
-    }, 90000);
-    if (["Quoting", "Quote sent"].includes(j.status || "Quoting")) { j.status = "Accepted"; await saveDoc("jobs/" + j.id, j); }
-    toast("Sent to " + email + ". It shows Signed here as soon as they sign.");
-    platform.syncSoon(500);
-  } catch (e) { toast(/unknown action|agreementSend/i.test(String(e && e.message)) ? "Update the Google script (Code.gs) to send agreements." : errMsg(e), "err"); }
+  try { const r = await sendBookingEmail(j); toast("Sent to " + email + (r.invoice ? " with the invoice" : "") + ". It shows Signed here as soon as they sign."); }
+  catch (e) { toast(e && e.message && !e.code ? e.message : errMsg(e), "err"); }
   render();
+};
+afterBooking = async function (job, b) {
+  if (b.sendInspector) { job.inspector = { sent: { at: Date.now(), date: today(), queued: true } }; await saveDoc("jobs/" + job.id, job); await platform.queue({ type: "inspSend", jobId: job.id, name: (job.number || "") + " to Inspector" }); }
+  if (b.sendEmail) await platform.queue({ type: "booking", jobId: job.id, name: (job.number || "") + " confirmation, agreement & invoice" });
+  toast(navigator.onLine ? "Inspection booked - sending the confirmation" + (b.sendInspector ? " and setting up Inspector" : "") + "..." : "Inspection booked. It sends as soon as you're back online.");
+};
+platform.handlers.booking = async it => {
+  const j = platform.getData("jobs/" + it.jobId); if (!j) return;
+  const r = await sendBookingEmail(j);
+  toast("Emailed " + r.email + ": confirmation, agreement" + (r.invoice ? " and invoice" : "") + ".");
 };
 notifyInspectorPayment = async function (j, pay) {
   await platform.queue({ type: "inspStatus", jobId: j.id, name: (j.number || "") + " payment", patch: { number: j.number, payment: Object.assign({}, pay, { at: new Date().toISOString() }) } });
