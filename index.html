@@ -73,6 +73,8 @@ h2 { font-size: 26px; font-weight: 800; } h3 { font-size: 17px; font-weight: 700
 .row .end { display: grid; justify-items: end; gap: 3px; text-align: right; }
 .amt { font-weight: 700; font-variant-numeric: tabular-nums; }
 .thumb { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex: none; background: var(--soft); display: grid; place-items: center; color: var(--muted); }
+.chip.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.banner.err { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 .chip { display: inline-block; font: 600 11px var(--body); padding: 2px 8px; border-radius: 99px; background: var(--soft); color: var(--muted); white-space: nowrap; }
 .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .st-quoting { color: var(--muted); } .st-quote-sent { color: #1c7ed6; background: color-mix(in srgb, #1c7ed6 14%, transparent); }
@@ -223,6 +225,9 @@ nav.nav a.on { color: var(--accent); }
 .wtools .sep { width: 1px; height: 20px; background: rgba(255,255,255,.25); margin: 0 3px; }
 .wtools .sw { min-width: 32px; width: 32px; border-radius: 50%; border: 3px solid transparent; }
 .wtools .sw.grey { background: #9aa2ab; } .wtools .sw.orange { background: var(--accent); }
+.rnav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+.rnav .icon { font-size: 26px; line-height: 1; width: 44px; height: 40px; }
+.rnav .icon:disabled { opacity: .3; }
 .wtools .sw.on { border-color: var(--bg); box-shadow: 0 0 0 2px var(--ink) inset; background-clip: padding-box; }
 .w.sel { z-index: 7; }
 .pill { font: 600 11.5px var(--body); padding: 4px 9px; border-radius: 99px; background: var(--soft); color: var(--muted); white-space: nowrap; }
@@ -530,7 +535,7 @@ function jobProfit(job, state, DATA, CATS) {
   const inv = job.invoice && job.invoice.date ? invoiceCalc(job, S, rates) : null;
   const q = jobCalc(job, S, rates);
   const revenue = inv ? inv.subtotal : q.subtotal;
-  const rcs = state.receipts.filter(r => r.job && r.job === job.number);
+  const rcs = state.receipts.filter(r => r.job && r.job === job.number).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || ((b.created || 0) - (a.created || 0)));
   const costs = r2(rcs.reduce((a, r) => a + receiptCalc(r, S, CATS).netCost, 0));
   const tc = tripsCalc(state.trips, S);
   const trips = state.trips.filter(t => t.job && t.job === job.number);
@@ -745,7 +750,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "22 \u00b7 Dec 7, 2026";
+const APP_VERSION = "23 \u00b7 Dec 9, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -923,7 +928,7 @@ function vHome() {
   const fy = curFY(), sm = summarize(state, fy, DATA, CATS);
   const open = state.jobs.filter(j => ["Quoting", "Quote sent", "Accepted", "In progress"].includes(j.status || "Quoting"));
   const unpaid = state.jobs.filter(j => j.invoice && j.invoice.date && invoiceCalc(j, S(), RATES()).balance > 0.005);
-  const recent = state.receipts.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 5);
+  const recent = state.receipts.slice().sort(rSort).slice(0, 5);
   const big = (act, icon, label) => () => `<button class="big" data-action="${act}">${ico(icon)}<span>${label}</span></button>`;
   const W = {
     snap: big("snap", "camera", "Snap receipt"), book: big("bookNew", "plus", "Book inspection"), trip: big("newTrip", "car", "Log trip"),
@@ -1235,15 +1240,17 @@ function vReceipts() {
   if (f.rcat) list = list.filter(r => r.category === f.rcat);
   if (f.rjob) list = list.filter(r => r.job === f.rjob);
   if (f.rq) { const q = f.rq.toLowerCase(); list = list.filter(r => ((r.vendor || "") + " " + (r.desc || "")).toLowerCase().includes(q)); }
-  list.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  list.sort(rSort);
+  const dups = list.filter(r => (dupOf(r) || {}).score >= 2).length;
   const tot = list.reduce((a, r) => a + N(r.total), 0), itc = list.reduce((a, r) => a + receiptCalc(r, S(), CATS).itc, 0);
-  return `<div class="bar"><h2>Receipts</h2><div><button class="btn primary" data-action="snap">${ico("camera")} Snap</button> <button class="btn" data-action="manualReceipt">Type in</button></div></div>
+  return `<div class="bar"><h2>Receipts</h2><div><button class="btn primary" data-action="snap" data-job="${esc(f.rjob || "")}">${ico("camera")} Snap</button> <button class="btn" data-action="manualReceipt" data-job="${esc(f.rjob || "")}">Type in</button></div></div>
   <section class="card filters">
     <input type="search" placeholder="Search vendor or item" data-filter="rq" value="${esc(f.rq)}" aria-label="Search receipts">
     <select data-filter="rcat" aria-label="Category"><option value="">All categories</option>${CATS.map(c => `<option ${c.name === f.rcat ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
     <select data-filter="rjob" aria-label="Job"><option value="">All jobs</option>${state.jobs.map(j => `<option value="${esc(j.number)}" ${j.number === f.rjob ? "selected" : ""}>${esc(j.number)} ${esc(j.project || "")}</option>`).join("")}</select>
   </section>
-  <div class="muted sm pad">${list.length} receipts · ${money(tot)} spent · ${money(itc)} GST back</div>
+  <div class="muted sm pad">${list.length} receipts · ${money(tot)} spent · ${money(itc)} GST back · newest purchase first${f.rjob ? ` · Snap files into job ${esc(f.rjob)}` : ""}</div>
+  ${dups ? `<div class="banner warn">${dups} receipts look like duplicates - they're marked <b>Duplicate?</b> below. Open one to compare, then delete it or mark it "Not a duplicate".</div>` : ""}
   <section class="card">${list.length ? list.map(receiptRow).join("") : `<p class="muted">No receipts for FY ${fyLabel(fy, S().fyStart)}${f.rcat || f.rjob || f.rq ? " with these filters" : ""}.</p>`}</section>`;
 }
 function catOptions(sel) {
@@ -1258,7 +1265,12 @@ function vReceiptEdit(id) {
     r = state.draft = JSON.parse(JSON.stringify(ex));
   }
   const c = receiptCalc(r, S(), CATS), cat = CATS.find(x => x.name === r.category);
-  return `<div class="bar"><a class="back" href="#receipts">${ico("back")} Receipts</a>${r._reading ? `<span class="chip">Reading...</span>` : ""}</div>
+  const nav = state.receipts.some(x => x.id === r.id) ? rNav(r.id) : null, from = r._from || (nav && nav.from) || "receipts";
+  const fromJob = (from.match(/^job-([^-]+)/) || [])[1] && jobById(from.match(/^job-([^-]+)/)[1]);
+  return `<div class="bar"><a class="back" href="#${esc(from)}">${ico("back")} ${fromJob ? "Job " + esc(fromJob.number) : from === "home" ? "Home" : "Receipts"}</a>${r._reading ? `<span class="chip">Reading...</span>` : ""}</div>
+  ${nav ? rNavBar(r) : ""}
+  ${r.job && r._from && /^job-/.test(r._from) && !state.receipts.some(x => x.id === r.id) ? `<p class="hint">Filing into job ${esc(r.job)}.</p>` : ""}
+  ${dupBanner(r)}
   ${r._img || r.thumb ? `<div class="rimg"><img src="${r._img || r.thumb}" alt="Receipt photo" ${r._img ? "" : 'class="tonly"'}>${r.driveUrl ? `<a class="btn sm" href="${esc(r.driveUrl)}" target="_blank" rel="noopener">${ico("drive")} Open in Drive</a>` : ""}</div>` : ""}
   ${r._reading ? `<div class="banner">${ico("spark")} Claude is reading the receipt. Check every field before saving.</div>` : r._read ? `<div class="banner ok">Filled in by Claude${r._note ? ": " + esc(r._note) : ""}. Check the amounts against the receipt.</div>` : ""}
   <section class="card form">
@@ -1594,9 +1606,9 @@ document.addEventListener("click", async e => {
     else if (act === "delPayment") { j.invoice.payments.splice(+a.dataset.i, 1); saveJob(j); render(); }
     else if (act === "snap") pickPhoto(a.dataset.job || "", true);
     else if (act === "attachPhoto") pickPhoto(state.draft && state.draft.job || "", false);
-    else if (act === "manualReceipt") { state.draft = blankReceipt(""); go("receipt-new"); render(); }
+    else if (act === "manualReceipt") { state.draft = blankReceipt(a.dataset.job || ""); state.draft._from = route(); go("receipt-new"); render(); }
     else if (act === "saveReceipt") await saveReceipt();
-    else if (act === "delReceipt") { if (a.dataset.confirm) { const id = state.draft.id; await delDoc("receipts/" + id); state.draft = null; go("receipts"); toast("Receipt deleted. The photo stays in Drive."); } else { a.dataset.confirm = 1; a.textContent = "Tap again to delete"; } }
+    else if (act === "delReceipt") { if (a.dataset.confirm) { const id = state.draft.id, nav = rNav(id), back = (nav && nav.from) || "receipts"; if (state.rnav) state.rnav.ids = state.rnav.ids.filter(x => x !== id); await delDoc("receipts/" + id); state.draft = null; go(back); toast("Receipt deleted. The photo stays in Drive."); } else { a.dataset.confirm = 1; a.textContent = "Tap again to delete"; } }
     else if (act === "newTrip") newTrip(a.dataset.job || "");
     else if (act === "saveTrip") { const t = state.draft; delete t._new; await saveDoc("trips/" + t.id, t); state.draft = null; toast("Trip saved."); go("mileage"); }
     else if (act === "delTrip") { if (a.dataset.confirm) { await delDoc("trips/" + state.draft.id); state.draft = null; go("mileage"); } else { a.dataset.confirm = 1; a.textContent = "Tap again to delete"; } }
@@ -1608,6 +1620,78 @@ document.addEventListener("click", async e => {
 });
 $("#fyPick") && document.addEventListener("change", e => { if (e.target.id === "fyPick") { state.fy = +e.target.value; render(); } });
 
+// ---------------- receipts: date order, duplicates, swipe through ----------------
+// Newest purchase date first; same date -> most recently entered first.
+const rSort = (a, b) => String(b.date || "").localeCompare(String(a.date || "")) || ((b.created || 0) - (a.created || 0));
+const vendKey = v => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^the/, "");
+// Possible duplicate: same total and (same purchase date, or same store within 3 days, or the identical photo).
+function dupOf(r) {
+  const t = num(r.total); if (t === null || !t) return null;
+  const v = vendKey(r.vendor), d = r.date ? Date.parse(r.date) : NaN, skip = r.notDup || [];
+  let best = null;
+  for (const o of state.receipts) {
+    if (o.id === r.id || skip.includes(o.id) || (o.notDup || []).includes(r.id)) continue;
+    const ot = num(o.total); if (ot === null || Math.abs(ot - t) > 0.005) continue;
+    const ov = vendKey(o.vendor), od = o.date ? Date.parse(o.date) : NaN, days = isNaN(d) || isNaN(od) ? 99 : Math.round(Math.abs(d - od) / 864e5);
+    const sameV = !!(v && ov && (v.slice(0, 5) === ov.slice(0, 5)));
+    let score = 0;
+    if (r.thumb && o.thumb && r.thumb === o.thumb) score = 3;
+    else if (days === 0 && (sameV || !v || !ov)) score = 3;
+    else if (days === 0 || (sameV && days <= 3)) score = 2;
+    if (score && (!best || score > best.score)) best = { r: o, score };
+  }
+  return best;
+}
+function dupBanner(r) {
+  const d = dupOf(r); if (!d) return "";
+  const o = d.r;
+  return `<div class="banner ${d.score >= 3 ? "err" : "warn"}" style="display:block">${d.score >= 3 ? "<b>This looks like a receipt you've already entered:</b>" : "<b>Possible duplicate:</b>"} ${esc(o.vendor || "Receipt")}, ${money(o.total)} on ${esc(o.date || "?")}${o.job ? " (Job " + esc(o.job) + ")" : ""}.
+    <div class="btns" style="margin-top:6px"><a class="btn sm" href="#receipt-${o.id}">Open it</a><button class="btn sm ghost" data-action="notDup" data-id="${o.id}">Not a duplicate</button></div></div>`;
+}
+// Swipe through receipts: the list you opened a receipt from (a job's receipts, the Receipts page, Home) is remembered.
+function rNav(id) {
+  if (state.rnav && state.rnav.ids.includes(id)) return state.rnav;
+  const r = state.receipts.find(x => x.id === id); if (!r) return null;
+  const ids = state.receipts.filter(x => r.job ? x.job === r.job : fyOf(x.date, S().fyStart) === fyOf(r.date, S().fyStart)).sort(rSort).map(x => x.id);
+  return { ids, from: r.job ? (state.jobs.find(j => j.number === r.job) ? "job-" + state.jobs.find(j => j.number === r.job).id + "-costs" : "receipts") : "receipts", label: r.job ? "Job " + r.job : "Receipts" };
+}
+function rDirty() {
+  const d = state.draft; if (!d || d._blob) return !!(d && d._blob);
+  const o = state.receipts.find(x => x.id === d.id); if (!o) return true;
+  const a = strip_(d), b = strip_(o); delete a.updatedAt; delete b.updatedAt;
+  return JSON.stringify(a, Object.keys(a).sort()) !== JSON.stringify(b, Object.keys(b).sort());
+}
+function rNeighbor(dir) {
+  const m = route().match(/^receipt-(.+)$/); if (!m || m[1] === "new") return null;
+  const nav = rNav(m[1]); if (!nav) return null;
+  const i = nav.ids.indexOf(m[1]), n = nav.ids[i + dir];
+  return n ? "receipt-" + n : null;
+}
+function rNavBar(r) {
+  const nav = rNav(r.id); if (!nav || nav.ids.length < 2) return "";
+  const i = nav.ids.indexOf(r.id);
+  return `<div class="rnav"><button class="icon" data-action="rPrev" ${i <= 0 ? "disabled" : ""} aria-label="Previous receipt">‹</button><span class="sm muted">${i + 1} of ${nav.ids.length}${nav.label ? " · " + esc(nav.label) : ""} · swipe for next</span><button class="icon" data-action="rNext" ${i >= nav.ids.length - 1 ? "disabled" : ""} aria-label="Next receipt">›</button></div>`;
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest('a.row[href^="#receipt-"]'); if (!a) return;
+  const box = a.closest("section") || $("#view");
+  const ids = [...box.querySelectorAll('a.row[href^="#receipt-"]')].map(x => x.getAttribute("href").slice(9));
+  const r = route(), j = (r.match(/^job-([^-]+)/) || [])[1], job = j && jobById(j);
+  state.rnav = { ids, from: r, label: job ? "Job " + job.number : r === "home" ? "Recent" : "Receipts" };
+}, true);
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-action]"); if (!a) return; const act = a.dataset.action;
+  if (act === "rPrev" || act === "rNext") {
+    if (rDirty()) { toast("Save your changes first (or go back to discard them).", "err"); return; }
+    const t = rNeighbor(act === "rNext" ? 1 : -1); if (t) { state.draft = null; go(t); }
+  } else if (act === "notDup") {
+    const d = state.draft; if (!d) return;
+    d.notDup = (d.notDup || []).concat(a.dataset.id);
+    if (state.receipts.some(x => x.id === d.id)) { const o = state.receipts.find(x => x.id === d.id); o.notDup = d.notDup.slice(); await saveDoc("receipts/" + o.id, Object.assign(strip_(o), { notDup: d.notDup.slice() })); }
+    render();
+  }
+});
+
 // ---------------- receipts: photo -> Claude -> Drive ----------------
 function blankReceipt(job) {
   const j = job ? state.jobs.find(x => x.number === job) : null;
@@ -1616,7 +1700,7 @@ function blankReceipt(job) {
 let photoNew = true;
 function pickPhoto(job, isNew) {
   photoNew = isNew;
-  if (isNew) state.draft = blankReceipt(job);
+  if (isNew) { state.draft = blankReceipt(job); state.draft._from = route(); }
   const inp = $("#photo"); inp.value = ""; inp.click();
 }
 async function shrink(file, max, q) {
@@ -1667,7 +1751,7 @@ Reply with ONLY this JSON object:
       if (x.vendorGst) d.vendorGst = String(x.vendorGst);
       if (CATS.some(c => c.name === x.category)) d.category = x.category;
       if (LINES.includes(x.line)) d.line = x.line;
-      if (x.job && state.jobs.some(j => j.number === String(x.job))) d.job = String(x.job);
+      if (x.job && !d.job && state.jobs.some(j => j.number === String(x.job))) d.job = String(x.job);
       d.items = Array.isArray(x.items) ? x.items.slice(0, 40).map(i => ({ name: String(i.name || ""), amount: num(i.amount) })) : [];
       d._read = true; d._note = x.notes || "";
     }
@@ -2863,6 +2947,7 @@ function finishSwap() {
   if (p.ghost) p.ghost.remove(); $("main").classList.remove("paging");
 }
 function swipeTarget(dir) {
+  if (/^receipt-/.test(route())) return rDirty() ? null : rNeighbor(dir);
   const r = route(), sub = [...document.querySelectorAll("#view .subtabs a")];
   const mains = [...document.querySelectorAll(".nav a")].map(a => a.getAttribute("href").slice(1));
   const isMain = mains.includes(r) || r === "mileage";
@@ -2886,7 +2971,7 @@ function swipeTarget(dir) {
     const p = pager, tr = p.targets[dir]; if (!tr) return;
     if (p.ghost && p.dir === dir) return;
     if (p.ghost) p.ghost.remove();
-    const g = document.createElement("div"); g.id = "ghost"; g.innerHTML = viewHtml(tr);
+    const g = document.createElement("div"); g.id = "ghost"; { const sd = state.draft; if (/^receipt-/.test(tr)) state.draft = null; g.innerHTML = viewHtml(tr); state.draft = sd; }
     const main = $("main"), mt = main.getBoundingClientRect().top, vt = p.view.getBoundingClientRect().top, hb = $("header.top").getBoundingClientRect().bottom + 12;
     g.style.top = (Math.max(vt, hb) - mt) + "px";
     main.appendChild(g); p.ghost = g; p.dir = dir;
@@ -3093,7 +3178,7 @@ function applyRead(d, x, onlyEmpty) {
   if (x.vendorGst) put("vendorGst", String(x.vendorGst));
   if (CATS.some(c => c.name === x.category)) put("category", x.category);
   if (LINES.includes(x.line)) put("line", x.line);
-  if (x.job && state.jobs.some(j => j.number === String(x.job))) put("job", String(x.job));
+  if (x.job && !d.job && state.jobs.some(j => j.number === String(x.job))) put("job", String(x.job));
   if (Array.isArray(x.items)) d.items = x.items.slice(0, 40).map(i => ({ name: String(i.name || ""), amount: num(i.amount) }));
 }
 readReceipt = async function (d) {
@@ -3107,6 +3192,9 @@ readReceipt = async function (d) {
 saveReceipt = async function () {
   const d = state.draft; if (!d) return;
   if (!d.date || (num(d.total) === null && !d._queuedRead)) { toast("Add at least the date and total.", "err"); return; }
+  const isNew = !state.receipts.some(x => x.id === d.id), dp = dupOf(d);
+  if (isNew && dp && dp.score >= 3 && !d._dupOk) { d._dupOk = true; render(); toast("This matches a receipt you already entered (" + (dp.r.vendor || "receipt") + ", " + money(dp.r.total) + ", " + dp.r.date + "). Tap Save again to keep both.", "err"); return; }
+  const back = d._from && d._from !== "receipt-new" ? d._from : "receipts";
   const clean = strip_(d);
   if (d._queuedRead) clean.needsRead = true;
   if (d._blob) clean.photoPending = true;
@@ -3116,12 +3204,12 @@ saveReceipt = async function () {
     await platform.queue({ type: "receiptPhoto", receiptId: d.id, blob: d._blob });
   }
   toast(navigator.onLine && platform.cfg.url ? "Saved. Filing the photo in Google Drive..." : "Saved on this phone - it will sync to Google when you're back online.");
-  state.draft = null; go("receipts");
+  state.draft = null; go(back);
 };
 receiptRow = function (r) {
   const c = receiptCalc(r, S(), CATS);
   const chip = r.needsRead ? `<span class="chip warn">Claude will read</span>` : r.photoPending ? `<span class="chip warn">Photo syncing</span>` : r.driveId ? `<span class="chip ok">Drive</span>` : `<span class="chip">No photo</span>`;
-  return `<a class="row" href="#receipt-${r.id}">${r.thumb ? `<img class="thumb" src="${r.thumb}" alt="">` : `<div class="thumb ph">${ico("doc")}</div>`}<div class="grow"><div><b>${esc(r.vendor || "Receipt")}</b> <span class="muted sm">${esc(r.date || "")}</span></div><div class="muted sm">${esc(r.category || "No category")}${r.job ? " · Job " + esc(r.job) : ""}</div></div><div class="end"><div class="amt">${r.total === null || r.total === undefined ? "?" : money(r.total)}</div>${chip}${r.claudeFilled ? `<span class="chip warn">Check</span>` : c.group === "?" ? `<span class="chip warn">Category?</span>` : ""}</div></a>`;
+  return `<a class="row" href="#receipt-${r.id}">${r.thumb ? `<img class="thumb" src="${r.thumb}" alt="">` : `<div class="thumb ph">${ico("doc")}</div>`}<div class="grow"><div><b>${esc(r.vendor || "Receipt")}</b> <span class="muted sm">${esc(r.date || "")}</span></div><div class="muted sm">${esc(r.category || "No category")}${r.job ? " · Job " + esc(r.job) : ""}</div></div><div class="end"><div class="amt">${r.total === null || r.total === undefined ? "?" : money(r.total)}</div>${chip}${(dupOf(r) || {}).score >= 2 ? `<span class="chip bad">Duplicate?</span>` : ""}${r.claudeFilled ? `<span class="chip warn">Check</span>` : c.group === "?" ? `<span class="chip warn">Category?</span>` : ""}</div></a>`;
 };
 // a receipt Claude filled in later stays flagged until opened and saved
 const _origSaveRec = saveReceipt;
