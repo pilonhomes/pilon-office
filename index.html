@@ -750,7 +750,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "23 \u00b7 Dec 9, 2026";
+const APP_VERSION = "24 \u00b7 Dec 11, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -1116,6 +1116,7 @@ function vJobDetails(j) {
     ${field("Site address", "job.address", j.address)}
     ${field("Town", "job.town", j.town)}
     ${jobPinCard(j)}
+    ${j.line !== "Inspection" ? `<div class="grid2">${field("Work starts", "job.workStart", j.workStart || "", { type: "date" })}${field("Work finishes", "job.workEnd", j.workEnd || "", { type: "date" })}</div><p class="hint">Work dates put the job on your Google Calendar (if calendar sync is on in Settings).</p>` : ""}
     <div class="grid2">${field("Quote date", "job.quoteDate", j.quoteDate, { type: "date" })}
     ${field("Charge GST", "job.gst", j.gst === true ? "yes" : j.gst === false ? "no" : "", { type: "select", options: [["", "Automatic (" + (jobGst(Object.assign({}, j, { gst: null }), S(), (j.invoice && j.invoice.date) || j.quoteDate) ? "yes" : "no") + ")"], ["yes", "Yes"], ["no", "No"]] })}
     ${field("Charge PST", "job.pst", j.pst === true ? "yes" : j.pst === false ? "no" : "", { type: "select", options: [["", "Automatic (" + (jobPst(Object.assign({}, j, { pst: null }), S(), (j.invoice && j.invoice.date) || j.quoteDate) ? "yes" : "no") + ")"], ["yes", "Yes"], ["no", "No"]] })}</div>
@@ -1414,6 +1415,7 @@ function vSettings() {
   </section>
   ${vInspServices()}
   ${vPricing()}
+  ${typeof calCard === "function" ? calCard() : ""}
   ${secEditor()}
   <section class="card form"><h4>Rates</h4>
     <input type="search" placeholder="Search ${rates.length} rate items to edit..." data-filter="rateq" value="${esc(state.filter.rateq || "")}" aria-label="Search rates">
@@ -3469,6 +3471,42 @@ platform.handlers.inspStatus = async it => {
   catch (e) { if (/unknown action|inspStatus/i.test(String(e && e.message))) throw new Error("Update the Google script (Code.gs) to tell Inspector about payments."); throw e; }
 };
 
+// ---------------- Google Calendar sync (runs in the Google script) ----------------
+function calCard() {
+  const st = state.calSt || S().calInfo || null, on = st && st.on, s = S();
+  const ago = st && st.last ? Math.round((Date.now() - st.last) / 60000) : null;
+  return `<section class="card form"><h4>Google Calendar</h4>
+    <p class="hint">Booked inspections, scheduled jobs and your hours go to three calendars of their own in your Google account (pilonhomes): <b>Pilon Homes - Inspections</b>, <b>- Jobs</b> and <b>- Hours</b>. Past, present and future. Change or delete something here and the calendar follows within a couple of minutes.</p>
+    ${on ? `<div class="banner ok" style="display:block">Calendar sync is on${st.calendars ? ": " + st.calendars.map(c => `${esc(c.name.replace("Pilon Homes - ", ""))} ${c.events}`).join(" · ") + " events" : ""}${ago !== null ? ` · updated ${ago < 1 ? "just now" : ago + " min ago"}` : ""}${st.pending ? " · still adding the rest" : ""}.</div>` : ""}
+    ${st && st.error ? `<div class="banner err" style="display:block">Last calendar update failed: ${esc(st.error)}</div>` : ""}
+    <label class="check"><input type="checkbox" data-calopt="insp" ${s.cal_insp !== false ? "checked" : ""}> Inspections</label>
+    <label class="check"><input type="checkbox" data-calopt="jobs" ${s.cal_jobs !== false ? "checked" : ""}> Jobs with work dates (set on the job's Details)</label>
+    <label class="check"><input type="checkbox" data-calopt="hours" ${s.cal_hours !== false ? "checked" : ""}> Hours (clock in/out and added time)</label>
+    ${field("Inspection length (hours)", "set.inspHours", s.inspHours || 3, { type: "number" })}
+    <div class="btns">${on ? `<button class="btn" data-action="calRun">${ico("clock")} Update now</button><button class="btn ghost" data-action="calOff">Turn off</button>` : `<button class="btn primary" data-action="calOn">Turn on calendar sync</button>`}</div>
+    ${on ? `<p class="hint">To see these on another Google account or your iPhone: in Google Calendar on a computer, open each calendar's Settings and sharing, then add that email. On iPhone, add the pilonhomes Google account under Settings › Calendar › Accounts.</p>` : ""}
+  </section>`;
+}
+async function calCall(body, btn, busy) {
+  if (!navigator.onLine) { toast("Calendar sync needs a connection.", "err"); return; }
+  if (btn) { btn.disabled = true; btn.textContent = busy; }
+  try {
+    try { await platform.sync(); } catch (e) {}
+    const r = await platform.call("calendar", body, 60000);
+    state.calSt = r; S().calInfo = { on: r.on, calendars: r.calendars, last: r.last, pending: r.pending, error: r.error }; saveSettings();
+    const x = r.run; toast(r.on ? (x && !x.off && !x.busy ? `Calendar updated: ${x.made} added, ${x.changed} changed, ${x.removed} removed${x.more ? " - the rest are added over the next few minutes" : ""}.` : "Calendar sync is on.") : "Calendar sync is off. Events already in the calendar were kept.");
+  } catch (e) {
+    toast(/unknown action/i.test(String(e && e.message)) ? "Update the Google script (Code.gs) to sync your calendar." : (e && e.message || String(e)), "err");
+  }
+  render();
+}
+document.addEventListener("change", e => { const k = e.target.dataset && e.target.dataset.calopt; if (k) { S()["cal_" + k] = e.target.checked; saveSettings(); } });
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-action]"); if (!a) return;
+  if (a.dataset.action === "calOn") await calCall({ on: true }, a, "Setting up the calendars...");
+  else if (a.dataset.action === "calRun") await calCall({ run: true }, a, "Updating...");
+  else if (a.dataset.action === "calOff") { if (a.dataset.confirm !== "1") { a.dataset.confirm = "1"; a.textContent = "Tap again to turn off"; return; } await calCall({ on: false }, a, "Turning off..."); }
+});
 // ---------------- Google Maps distance, auto round trips, MLS look-up ----------------
 routeKm = async dest => {
   if (!navigator.onLine) return null;
