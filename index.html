@@ -225,6 +225,12 @@ nav.nav a.on { color: var(--accent); }
 .wtools .sep { width: 1px; height: 20px; background: rgba(255,255,255,.25); margin: 0 3px; }
 .wtools .sw { min-width: 32px; width: 32px; border-radius: 50%; border: 3px solid transparent; }
 .wtools .sw.grey { background: #9aa2ab; } .wtools .sw.orange { background: var(--accent); }
+.todo { display: flex; gap: 10px; align-items: flex-start; padding: 9px 0; border-top: 1px solid var(--line); transition: opacity .3s; }
+.todo:first-of-type { border-top: 0; } .todo a { color: inherit; text-decoration: none; min-width: 0; } .todo.done { opacity: .35; text-decoration: line-through; }
+.todot { font-weight: 600; overflow-wrap: anywhere; } .todo .muted svg { width: 12px; height: 12px; vertical-align: -1px; }
+.tick { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--accent); background: transparent; margin-top: 1px; cursor: pointer; }
+.todo.done .tick { background: var(--accent); }
+.todobox { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 4px; }
 .rnav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 .rnav .icon { font-size: 26px; line-height: 1; width: 44px; height: 40px; }
 .rnav .icon:disabled { opacity: .3; }
@@ -750,7 +756,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "24 \u00b7 Dec 11, 2026";
+const APP_VERSION = "25 \u00b7 Dec 15, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -887,10 +893,10 @@ const BOARD_DEFS = {
   home: {
     snap: ["Snap receipt", "m", "orange"], book: ["Book inspection", "m", "orange"], trip: ["Log trip", "s"], quote: ["New quote", "s"], invoice: ["New invoice", "s"], work: ["Jobs in progress", "l"],
     revenue: ["Revenue", "m"], expenses: ["Expenses", "m"], net: ["Net", "m"], gst: ["GST owing", "m"], pst: ["PST owing", "m"], km: ["Business km", "m"],
-    open: ["Open jobs", "l"], unpaid: ["Waiting on payment", "l"], receipts: ["Recent receipts", "l"]
+    open: ["Open jobs", "l"], unpaid: ["Waiting on payment", "l"], receipts: ["Recent receipts", "l"], todo: ["To do / to grab", "l"]
   },
   jobs: { book: ["Book inspection", "s", "orange"], quote: ["New quote", "s", "orange"], invoice: ["Invoice only", "s"], openN: ["Open jobs", "m"], owing: ["Owed to you", "m"], list: ["Job list", "l"], tools: ["Import & deleted", "l"] },
-  hours: { clock: ["Clock in / out", "l"], add: ["Add time", "m"], trip: ["Log trip", "m"], week: ["This week", "m"], year: ["This year", "m"], list: ["Time entries", "l"] },
+  hours: { clock: ["Clock in / out", "l"], todo: ["To do / to grab", "l"], add: ["Add time", "m"], trip: ["Log trip", "m"], week: ["This week", "m"], year: ["This year", "m"], list: ["Time entries", "l"] },
   mileage: { log: ["Log trip", "m", "orange"], hours: ["Add time", "m"], km: ["Business km", "m"], allow: ["Allowance", "m"], list: ["Trips", "l"], tip: ["CRA tip", "l"] }
 };
 const BOARD_NAMES = { home: "Home", jobs: "Jobs", hours: "Hours", mileage: "Mileage" };
@@ -934,6 +940,7 @@ function vHome() {
     snap: big("snap", "camera", "Snap receipt"), book: big("bookNew", "plus", "Book inspection"), trip: big("newTrip", "car", "Log trip"),
     quote: big("newJob", "plus", "New quote"), invoice: big("newInvoice", "doc", "New invoice"),
     work: () => workCard(),
+    todo: () => openTodos().length || homeEdit ? todoCard() : "",
     revenue: () => tile("Revenue", money0(sm.revenue), "invoiced this year"),
     expenses: () => tile("Expenses", money0(sm.expenses), "deductible + mileage"),
     net: () => tile("Net (before CCA)", money0(sm.net), "", sm.net < 0 ? "neg" : ""),
@@ -1547,6 +1554,7 @@ function onInput(e, isChange) {
     if (!state.draft) return;
     if (path === "bizPct") state.draft.biz = num(val) === null ? null : num(val) / 100;
     else setPath(state.draft, path, NUMERIC.test("." + path) ? num(val) : val);
+    if (path === "todo" && String(val).trim() && !state.draft.todoAt) { state.draft.todoAt = todoDefaultAt(hourDate(state.draft) || today()); state.draft.todoDone = false; setTimeout(() => { render(); const t = document.querySelector('[data-bind="draft.todo"]'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }, 0); return; }
     if (isChange) setTimeout(render, 0); return;
   }
   if (root === "job") {
@@ -2494,6 +2502,45 @@ function hourRow(h) {
   return `<a class="row" href="#hour-${h.id}"><div class="grow"><div><b>${esc(jobName(h.job))}</b></div><div class="muted sm">${esc(hourDate(h) || "")} ${t}${N(h.breakMin) ? " · " + h.breakMin + " min break" : ""}${h.note ? " · " + esc(h.note) : ""}${h.person ? " · " + esc(h.person) : ""}</div></div>
     <div class="end"><div class="amt">${fmtDur(hrs)}</div>${live ? `<span class="chip warn">Running</span>` : `<div class="muted sm">${money(hoursValue(h, S()))}</div>`}</div></a>`;
 }
+// ---------------- To-dos / to grab (from time entries) ----------------
+// A to-do on a time entry becomes an event with an alert on the "Pilon Homes - To-dos" Google Calendar,
+// so the phone pops a notification at the time you pick (default: tomorrow morning).
+function todoDefaultAt(fromYmd) {
+  const t = (S().todoTime || "07:00").slice(0, 5), d = new Date((fromYmd || today()) + "T12:00");
+  d.setDate(d.getDate() + 1);
+  const p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + t;
+}
+function openTodos() { return state.hours.filter(h => String(h.todo || "").trim() && !h.todoDone).sort((a, b) => String(a.todoAt || "").localeCompare(String(b.todoAt || ""))); }
+function todoWhenLabel(at) {
+  if (!at) return "";
+  const d = String(at).slice(0, 10), t = String(at).slice(11, 16), tm = todoDefaultAt(today()).slice(0, 10);
+  const hh = +t.slice(0, 2), lbl = (hh % 12 || 12) + ":" + t.slice(3, 5) + (hh < 12 ? " am" : " pm");
+  return (d === today() ? "Today" : d === tm ? "Tomorrow" : d) + " " + lbl;
+}
+function todoCard(limitJob) {
+  const L = openTodos().filter(h => !limitJob || h.job === limitJob);
+  return `<section class="card"><h3>To do / to grab <span class="count">${L.length}</span></h3>
+    ${L.length ? L.map(h => `<div class="todo"><button class="tick" data-action="todoDone" data-id="${h.id}" aria-label="Mark done"></button><a class="grow" href="#hour-${h.id}"><div class="todot">${esc(h.todo).replace(/\n/g, "<br>")}</div><div class="muted sm">${esc(jobName(h.job))}${h.todoAt ? " · " + ico("clock") + " " + esc(todoWhenLabel(h.todoAt)) : ""}</div></a></div>`).join("")
+      : `<p class="muted sm">Nothing on the list. Add a to-do when you log time on a job and it reminds you on your phone.</p>`}</section>`;
+}
+function todoFields(h) {
+  const on = (S().calInfo || {}).on && S().cal_todo !== false;
+  return `<div class="todobox">${field("To do / to grab next time", "draft.todo", h.todo || "", { type: "textarea", ph: "e.g. Grab 2 sheets 3/4 plywood and PL400, call the plumber" })}
+    ${String(h.todo || "").trim() ? `<div class="grid2">${field("Remind me", "draft.todoAt", String(h.todoAt || "").slice(0, 16), { type: "datetime-local" })}<div class="fld"><span>&nbsp;</span>${h.todoDone ? `<button class="btn" data-action="todoUndo">Mark not done</button>` : `<button class="btn ghost" data-action="todoClear">Clear to-do</button>`}</div></div>
+    <p class="hint">${on ? "Your phone gets a Google Calendar notification at this time (Pilon Homes - To-dos)." : "Turn on Google Calendar in Settings to get a phone notification for this."}</p>` : ""}</div>`;
+}
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-action]"); if (!a) return; const act = a.dataset.action;
+  if (act === "todoDone") {
+    const h = state.hours.find(x => x.id === a.dataset.id); if (!h) return;
+    const row = a.closest(".todo"); if (row) row.classList.add("done");
+    h.todoDone = true; h.todoDoneAt = Date.now(); await saveDoc("hours/" + h.id, h);
+    toast("Done - taken off the list and your calendar.");
+    setTimeout(render, 350);
+  } else if (act === "todoUndo" && state.draft) { state.draft.todoDone = false; render(); }
+  else if (act === "todoClear" && state.draft) { state.draft.todo = ""; delete state.draft.todoAt; render(); }
+});
 function vHours() {
   if (loading()) return `<div class="empty"><p>Loading...</p></div>`;
   const fy = curFY(), list = state.hours.filter(h => fyOf(hourDate(h), S().fyStart) === fy).sort((a, b) => String(b.start || b.date || "").localeCompare(String(a.start || a.date || "")));
@@ -2501,6 +2548,7 @@ function vHours() {
   const week = state.hours.filter(h => new Date(h.start || hourDate(h) + "T12:00").getTime() >= wk).reduce((a, h) => a + hoursOf(h), 0);
   const W = {
     clock: () => clockCard(),
+    todo: () => openTodos().length || homeEdit ? todoCard() : "",
     add: () => `<button class="big" data-action="newHour">${ico("plus")}<span>Add time</span></button>`,
     trip: () => `<button class="big" data-action="newTrip">${ico("car")}<span>Log trip</span></button>`,
     week: () => tile("This week", week.toFixed(1) + " h", money0(week * S().timeRate)),
@@ -2521,7 +2569,8 @@ function vHourEdit(id) {
     <div class="chips"><button class="chipbtn ${manual ? "" : "on"}" data-action="hourMode" data-m="clock">Start & end</button><button class="chipbtn ${manual ? "on" : ""}" data-action="hourMode" data-m="manual">Just hours</button></div>
     ${manual ? `<div class="grid2">${field("Date", "draft.date", h.date || hourDate(h) || today(), { type: "date" })}${field("Hours", "draft.hours", h.hours, { type: "number", ph: "e.g. 3.5" })}</div>`
       : `<div class="grid2">${field("Start", "draft.start", String(h.start || "").slice(0, 16), { type: "datetime-local" })}${field("End", "draft.end", String(h.end || "").slice(0, 16), { type: "datetime-local" })}</div>${field("Break (minutes)", "draft.breakMin", h.breakMin, { type: "number", ph: "0" })}`}
-    ${field("Note", "draft.note", h.note, { ph: "What you worked on" })}
+    ${field("What you did", "draft.note", h.note, { ph: "What you worked on" })}
+    ${todoFields(h)}
     <div class="totals"><div class="tr"><span>Hours</span><span>${fmtDur(hoursOf(h))}</span></div>${trow("Value", hoursValue(h, S()), true)}</div>
   </section>
   <div class="actions sticky"><button class="btn primary" data-action="saveHour">Save</button>${state.hours.some(x => x.id === h.id) ? `<button class="btn danger ghost" data-action="delHour">Delete</button>` : ""}</div>`;
@@ -2547,8 +2596,9 @@ async function clockIn(job) {
 async function clockOut() {
   const r = running(); if (!r) return;
   r.end = localStamp(); await saveDoc("hours/" + r.id, r);
-  toast("Clocked out: " + fmtDur(hoursOf(r)) + " · " + money(hoursValue(r, S())) + ". Tap the entry to add a break or note.");
-  render();
+  toast("Clocked out: " + fmtDur(hoursOf(r)) + " · " + money(hoursValue(r, S())) + ". Add what you did and anything to grab next time.");
+  state.draft = null; go("hour-" + r.id);
+  setTimeout(() => { const n = document.querySelector('[data-bind="draft.note"]'); if (n && !n.value) n.focus(); }, 250);
 }
 setInterval(() => {
   document.querySelectorAll("[data-clock]").forEach(el => {
@@ -2565,7 +2615,8 @@ document.addEventListener("click", async e => {
   else if (act === "clockOut") await clockOut();
   else if (act === "newHour") { state.draft = { id: uid(), job: state.clockJob || "", person: S().shareholders[0] || "", date: today(), hours: null, _manual: true, created: Date.now() }; go("hour-" + state.draft.id); }
   else if (act === "hourMode") { const h = state.draft; if (!h) return; if (a.dataset.m === "manual") { h._manual = true; if (num(h.hours) === null) h.hours = r2(hoursOf(h)) || null; h.date = hourDate(h) || today(); } else { delete h._manual; h.hours = null; if (!h.start) h.start = (h.date || today()) + "T08:00:00"; } render(); }
-  else if (act === "saveHour") { const h = state.draft; if (!h) return; if (num(h.hours) === null && !(h.start && h.end) && !(h.start && !h.end)) { toast("Add the hours, or a start and end time.", "err"); return; } if (h.start && h.start.length === 16) h.start += ":00"; if (h.end && h.end.length === 16) h.end += ":00"; if (h.end && h.start && h.end < h.start) { toast("End is before start.", "err"); return; } const clean = {}; for (const k in h) if (!k.startsWith("_")) clean[k] = h[k]; await saveDoc("hours/" + h.id, clean); state.draft = null; toast("Time saved."); go("hours"); if (clean.job) tripForTime(clean.job, hourDate(clean)); }
+  else if (act === "saveHour") { const h = state.draft; if (!h) return; if (num(h.hours) === null && !(h.start && h.end) && !(h.start && !h.end)) { toast("Add the hours, or a start and end time.", "err"); return; } if (h.start && h.start.length === 16) h.start += ":00"; if (h.end && h.end.length === 16) h.end += ":00"; if (h.end && h.start && h.end < h.start) { toast("End is before start.", "err"); return; } if (!String(h.todo || "").trim()) { delete h.todo; delete h.todoAt; delete h.todoDone; } else if (!h.todoAt) h.todoAt = todoDefaultAt(hourDate(h) || today()); if (h.todoAt && h.todoAt.length === 16) h.todoAt += ":00";
+    const clean = {}; for (const k in h) if (!k.startsWith("_")) clean[k] = h[k]; await saveDoc("hours/" + h.id, clean); state.draft = null; toast(clean.todo && !clean.todoDone ? "Time saved. Reminder set for " + todoWhenLabel(clean.todoAt) + "." : "Time saved."); go("hours"); if (clean.job) tripForTime(clean.job, hourDate(clean)); }
   else if (act === "delHour") { if (a.dataset.confirm) { await delDoc("hours/" + state.draft.id); state.draft = null; go("hours"); } else { a.dataset.confirm = 1; a.textContent = "Tap again to delete"; } }
 });
 
@@ -3476,12 +3527,14 @@ function calCard() {
   const st = state.calSt || S().calInfo || null, on = st && st.on, s = S();
   const ago = st && st.last ? Math.round((Date.now() - st.last) / 60000) : null;
   return `<section class="card form"><h4>Google Calendar</h4>
-    <p class="hint">Booked inspections, scheduled jobs and your hours go to three calendars of their own in your Google account (pilonhomes): <b>Pilon Homes - Inspections</b>, <b>- Jobs</b> and <b>- Hours</b>. Past, present and future. Change or delete something here and the calendar follows within a couple of minutes.</p>
+    <p class="hint">Booked inspections, scheduled jobs, your hours and to-dos go to calendars of their own in your Google account (pilonhomes): <b>Pilon Homes - Inspections</b>, <b>- Jobs</b>, <b>- Hours</b> and <b>- To-dos</b>. Past, present and future. Change or delete something here and the calendar follows within a couple of minutes.</p>
     ${on ? `<div class="banner ok" style="display:block">Calendar sync is on${st.calendars ? ": " + st.calendars.map(c => `${esc(c.name.replace("Pilon Homes - ", ""))} ${c.events}`).join(" · ") + " events" : ""}${ago !== null ? ` · updated ${ago < 1 ? "just now" : ago + " min ago"}` : ""}${st.pending ? " · still adding the rest" : ""}.</div>` : ""}
     ${st && st.error ? `<div class="banner err" style="display:block">Last calendar update failed: ${esc(st.error)}</div>` : ""}
     <label class="check"><input type="checkbox" data-calopt="insp" ${s.cal_insp !== false ? "checked" : ""}> Inspections</label>
     <label class="check"><input type="checkbox" data-calopt="jobs" ${s.cal_jobs !== false ? "checked" : ""}> Jobs with work dates (set on the job's Details)</label>
     <label class="check"><input type="checkbox" data-calopt="hours" ${s.cal_hours !== false ? "checked" : ""}> Hours (clock in/out and added time)</label>
+    <label class="check"><input type="checkbox" data-calopt="todo" ${s.cal_todo !== false ? "checked" : ""}> To-dos from time entries, with a phone notification</label>
+    ${field("To-do reminders default to the next day at", "set.todoTime", s.todoTime || "07:00", { type: "time" })}
     ${field("Inspection length (hours)", "set.inspHours", s.inspHours || 3, { type: "number" })}
     <div class="btns">${on ? `<button class="btn" data-action="calRun">${ico("clock")} Update now</button><button class="btn ghost" data-action="calOff">Turn off</button>` : `<button class="btn primary" data-action="calOn">Turn on calendar sync</button>`}</div>
     ${on ? `<p class="hint">To see these on another Google account or your iPhone: in Google Calendar on a computer, open each calendar's Settings and sharing, then add that email. On iPhone, add the pilonhomes Google account under Settings › Calendar › Accounts.</p>` : ""}
