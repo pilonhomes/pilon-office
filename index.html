@@ -230,6 +230,13 @@ nav.nav a.on { color: var(--accent); }
 .todot { font-weight: 600; overflow-wrap: anywhere; } .todo .muted svg { width: 12px; height: 12px; vertical-align: -1px; }
 .tick { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--accent); background: transparent; margin-top: 1px; cursor: pointer; }
 .todo.done .tick { background: var(--accent); }
+.todoh { padding: 8px 0 4px; border-top: 1px solid var(--line); } .todoh:first-of-type { border-top: 0; } .todoh > a { text-decoration: none; }
+.tgrp { margin: 4px 0 0 2px; } .tgl { font: 800 11px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 6px 0 0; }
+.tgrp .todo { border-top: 0; padding: 5px 0; align-items: center; } .tgrp .tick { width: 22px; height: 22px; }
+.tparsed { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.tchip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 10px; font: 14px var(--body); color: var(--ink); cursor: pointer; max-width: 100%; text-align: left; }
+.tchip.k-shop { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); } .tchip.k-grab { border-color: #9aa2ab; } .tchip.k-task { border-style: dashed; }
+.tsug { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; } .tsug .chipbtn { font-size: 13px; padding: 4px 9px; } .tsug .icon { width: 28px; height: 28px; }
 .todobox { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 4px; }
 .rnav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 .rnav .icon { font-size: 26px; line-height: 1; width: 44px; height: 40px; }
@@ -756,7 +763,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "25 \u00b7 Dec 15, 2026";
+const APP_VERSION = "26 \u00b7 Dec 16, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -1554,7 +1561,7 @@ function onInput(e, isChange) {
     if (!state.draft) return;
     if (path === "bizPct") state.draft.biz = num(val) === null ? null : num(val) / 100;
     else setPath(state.draft, path, NUMERIC.test("." + path) ? num(val) : val);
-    if (path === "todo" && String(val).trim() && !state.draft.todoAt) { state.draft.todoAt = todoDefaultAt(hourDate(state.draft) || today()); state.draft.todoDone = false; setTimeout(() => { render(); const t = document.querySelector('[data-bind="draft.todo"]'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }, 0); return; }
+    if (path === "todo" && !isChange) return;
     if (isChange) setTimeout(render, 0); return;
   }
   if (root === "job") {
@@ -2502,6 +2509,69 @@ function hourRow(h) {
   return `<a class="row" href="#hour-${h.id}"><div class="grow"><div><b>${esc(jobName(h.job))}</b></div><div class="muted sm">${esc(hourDate(h) || "")} ${t}${N(h.breakMin) ? " · " + h.breakMin + " min break" : ""}${h.note ? " · " + esc(h.note) : ""}${h.person ? " · " + esc(h.person) : ""}</div></div>
     <div class="end"><div class="amt">${fmtDur(hrs)}</div>${live ? `<span class="chip warn">Running</span>` : `<div class="muted sm">${money(hoursValue(h, S()))}</div>`}</div></a>`;
 }
+// ---------------- To-do items: Shop (materials) / Grab (tools) / Do (tasks) ----------------
+const TODO_KINDS = { shop: ["🛒", "Shop"], grab: ["🧰", "Grab"], task: ["📋", "Do"] };
+const TOOL_WORDS = /\b(drill|driver|impact|(circular|mitre|miter|table|jig|chop|track|reciprocating|recip|tile|wet|hole|band|flush.?cut)\s?saw|sawzall|multi.?tool|oscillating|nailer|nail gun|stapler|compressor|air hose|level|laser|ladder|scaffold|plank|sander|grinder|router|planer|shop.?vac|vacuum|extension cord|cord reel|stud finder|tape measure|measuring tape|speed square|square|chalk line|crow ?bar|pry ?bar|wonder ?bar|hammer|mallet|sledge|trowel|float|mixer|mixing paddle|paddle|tile cutter|crimper|crimp tool|pex cutter|pipe cutter|tubing cutter|torch|tester|multimeter|voltage|fish tape|caulking gun|caulk gun|utility knife|knife|clamps?|saw ?horses?|jack|dolly|heater|work ?light|lights?|generator|wrench|pliers|snips|socket set|sockets|hex keys?|allen keys?|screwdriver|chisel|block plane|level|toolbox|tool bag|tools|kit|tarp|drop ?cloth|respirator|glasses|ear (pro|muffs)|knee ?pads|gloves|harness|moisture meter|thermal camera|camera|inspection mirror|flashlight|headlamp|bucket|wheelbarrow|shovel|rake|broom|trailer|truck)\b/i;
+const TASK_WORDS = /^(call|text|email|e-mail|phone|message|order|book|schedule|ask|check|confirm|measure|quote|invoice|bill|send|return|pay|meet|finish|fix|look at|look into|price|find out|remind|follow up|book in|drop off|pick up from)\b/i;
+const todoNorm = t => String(t || "").toLowerCase().replace(/^\s*(\d+(\.\d+)?|a|an|one|two|three|four|five|six|some|more|extra)\s*(x\s*)?/, "").replace(/[^a-z0-9]+/g, " ").trim();
+function todoKindOf(t) {
+  const memo = (S().todoKindMemo || {})[todoNorm(t)]; if (memo) return memo;
+  if (TASK_WORDS.test(String(t).trim())) return "task";
+  if (TOOL_WORDS.test(t) && !/\b(blades?|bits?|nails|staples|screws|sandpaper|discs?|pads|bags?|batteries|fuel|gas|propane)\b/i.test(t)) return "grab";
+  return "shop";
+}
+function parseTodo(text, prev) {
+  const old = {}; (prev || []).forEach(x => { old[todoNorm(x.t)] = x; });
+  return String(text || "").split(/[,;\n]+/).map(x => x.trim()).filter(Boolean).map(t => {
+    const o = old[todoNorm(t)];
+    return { t, kind: o && o.kindSet ? o.kind : todoKindOf(t), kindSet: !!(o && o.kindSet), done: !!(o && o.done) };
+  });
+}
+// "Forget anything?" - commonly forgotten go-withs, a few at a time, only for what you listed
+const TODO_PAIRS = [
+  [/plywood|osb|sheathing|subfloor/, ["subfloor screws", "construction adhesive"]],
+  [/drywall|gyproc|sheetrock/, ["drywall screws", "joint compound", "drywall tape", "corner bead"]],
+  [/\bmud\b|joint compound/, ["drywall tape", "sanding sponge"]],
+  [/tile/, ["thinset", "grout", "tile spacers", "notched trowel"]],
+  [/thinset|grout/, ["tile spacers", "grout sealer", "sponge and bucket"]],
+  [/paint|primer/, ["roller covers", "painter's tape", "drop cloth"]],
+  [/pl ?400|pl ?premium|construction adhesive|caulk|silicone/, ["caulking gun"]],
+  [/nailer|nail gun/, ["nails for the nailer", "compressor and hose"]],
+  [/brad nailer/, ["brad nails"]],
+  [/circular saw|mitre saw|miter saw|table saw|jig ?saw|recip|sawzall/, ["spare blade", "extension cord"]],
+  [/drill|driver|impact/, ["charged batteries", "driver bits"]],
+  [/pex/, ["crimp rings", "PEX crimper", "PEX cutter"]],
+  [/copper|sweat/, ["solder and flux", "torch", "emery cloth"]],
+  [/abs|pvc|drain pipe/, ["ABS cement", "fittings"]],
+  [/toilet/, ["wax ring", "closet bolts", "supply line"]],
+  [/faucet|sink|vanity/, ["supply lines", "P-trap", "plumber's putty"]],
+  [/outlet|receptacle|switch|light fixture|pot ?light/, ["wire nuts", "boxes", "cover plates", "voltage tester"]],
+  [/wire|romex|nmd/, ["staples", "wire nuts", "boxes"]],
+  [/insulation|batts/, ["vapour barrier", "acoustic sealant", "tuck tape", "staples"]],
+  [/vapou?r barrier|poly/, ["acoustic sealant", "tuck tape"]],
+  [/shingles?/, ["roofing nails", "underlayment", "drip edge", "starter strip"]],
+  [/trim|baseboard|casing|moulding|molding/, ["finishing nails", "wood filler", "caulking"]],
+  [/2x4|2x6|2x8|2x10|lumber|studs?\b/, ["framing nails", "construction screws"]],
+  [/concrete|quikrete|cement/, ["mixing tub", "rebar or mesh", "float"]],
+  [/deck|decking/, ["deck screws", "joist hangers", "joist tape"]],
+  [/screws/, ["driver bits"]],
+  [/sand|sander/, ["sandpaper"]],
+  [/door/, ["shims", "hinges/hardware", "door stop"]],
+  [/window/, ["shims", "low-expansion foam", "flashing tape"]],
+  [/insp|inspection/, ["moisture meter", "ladder", "flashlight"]]
+];
+function todoSuggest(h) {
+  if (S().todoSuggest === false) return [];
+  const items = parseTodo(h.todo), have = items.map(x => todoNorm(x.t)).join(" | "), hide = h.todoNoSug || [], out = [];
+  for (const it of items) for (const [re, list] of TODO_PAIRS) if (re.test(it.t.toLowerCase())) for (const s of list) {
+    const n = todoNorm(s); if (!n || have.includes(n.split(" ")[0]) || hide.includes(n) || out.some(x => todoNorm(x) === n)) continue;
+    out.push(s);
+  }
+  return out.slice(0, 3);
+}
+function todoGroups(items) {
+  return Object.keys(TODO_KINDS).map(k => [k, items.map((x, i) => Object.assign({ i }, x)).filter(x => x.kind === k)]).filter(([, L]) => L.length);
+}
 // ---------------- To-dos / to grab (from time entries) ----------------
 // A to-do on a time entry becomes an event with an alert on the "Pilon Homes - To-dos" Google Calendar,
 // so the phone pops a notification at the time you pick (default: tomorrow morning).
@@ -2521,17 +2591,41 @@ function todoWhenLabel(at) {
 function todoCard(limitJob) {
   const L = openTodos().filter(h => !limitJob || h.job === limitJob);
   return `<section class="card"><h3>To do / to grab <span class="count">${L.length}</span></h3>
-    ${L.length ? L.map(h => `<div class="todo"><button class="tick" data-action="todoDone" data-id="${h.id}" aria-label="Mark done"></button><a class="grow" href="#hour-${h.id}"><div class="todot">${esc(h.todo).replace(/\n/g, "<br>")}</div><div class="muted sm">${esc(jobName(h.job))}${h.todoAt ? " · " + ico("clock") + " " + esc(todoWhenLabel(h.todoAt)) : ""}</div></a></div>`).join("")
-      : `<p class="muted sm">Nothing on the list. Add a to-do when you log time on a job and it reminds you on your phone.</p>`}</section>`;
+    ${L.length ? L.map(h => { const items = h.todoItems && h.todoItems.length ? h.todoItems : parseTodo(h.todo);
+      return `<div class="todoh"><a href="#hour-${h.id}" class="muted sm"><b>${esc(jobName(h.job))}</b>${h.todoAt ? " · " + esc(todoWhenLabel(h.todoAt)) : ""}</a>
+      ${todoGroups(items).map(([k, G]) => `<div class="tgrp"><div class="tgl">${TODO_KINDS[k][0]} ${TODO_KINDS[k][1]}</div>${G.map(x => `<div class="todo ${x.done ? "done" : ""}"><button class="tick" data-action="todoItem" data-id="${h.id}" data-i="${x.i}" aria-label="${x.done ? "Untick" : "Tick"} ${esc(x.t)}"></button><span class="todot grow">${esc(x.t)}</span></div>`).join("")}</div>`).join("")}</div>`; }).join("")
+      : `<p class="muted sm">Nothing on the list. Add items (separated by commas) when you log time on a job and your phone reminds you.</p>`}</section>`;
 }
 function todoFields(h) {
   const on = (S().calInfo || {}).on && S().cal_todo !== false;
-  return `<div class="todobox">${field("To do / to grab next time", "draft.todo", h.todo || "", { type: "textarea", ph: "e.g. Grab 2 sheets 3/4 plywood and PL400, call the plumber" })}
-    ${String(h.todo || "").trim() ? `<div class="grid2">${field("Remind me", "draft.todoAt", String(h.todoAt || "").slice(0, 16), { type: "datetime-local" })}<div class="fld"><span>&nbsp;</span>${h.todoDone ? `<button class="btn" data-action="todoUndo">Mark not done</button>` : `<button class="btn ghost" data-action="todoClear">Clear to-do</button>`}</div></div>
+  const items = parseTodo(h.todo, h.todoItems), sug = todoSuggest(h);
+  return `<div class="todobox">${field("To do / to grab next time", "draft.todo", h.todo || "", { type: "textarea", rows: 2, ph: "Separate with commas: 2 sheets 3/4 plywood, PL400, brad nailer, call plumber" })}
+    ${items.length ? `<div class="tparsed">${items.map((x, i) => `<button class="tchip k-${x.kind}" data-action="todoKind" data-i="${i}" title="Tap to change">${TODO_KINDS[x.kind][0]} <span>${esc(x.t)}</span></button>`).join("")}</div><p class="hint">🛒 Shop = materials to buy · 🧰 Grab = tools to bring · 📋 Do = tasks. Tap one to change it; the app remembers.</p>` : ""}
+    ${sug.length ? `<div class="tsug"><span class="sm muted">Forget anything?</span>${sug.map(x => `<button class="chipbtn" data-action="todoSugAdd" data-v="${esc(x)}">+ ${esc(x)}</button>`).join("")}<button class="icon sm" data-action="todoSugHide" aria-label="Hide suggestions">${ico("x")}</button></div>` : ""}
+    ${String(h.todo || "").trim() || true ? `<div class="grid2">${field("Remind me", "draft.todoAt", String(h.todoAt || todoDefaultAt(hourDate(h) || today())).slice(0, 16), { type: "datetime-local" })}<div class="fld"><span>&nbsp;</span>${h.todoDone ? `<button class="btn" data-action="todoUndo">Mark not done</button>` : String(h.todo || "").trim() ? `<button class="btn ghost" data-action="todoClear">Clear to-do</button>` : ""}</div></div>
     <p class="hint">${on ? "Your phone gets a Google Calendar notification at this time (Pilon Homes - To-dos)." : "Turn on Google Calendar in Settings to get a phone notification for this."}</p>` : ""}</div>`;
 }
 document.addEventListener("click", async e => {
   const a = e.target.closest("[data-action]"); if (!a) return; const act = a.dataset.action;
+  if (act === "todoItem") {
+    const h = state.hours.find(x => x.id === a.dataset.id); if (!h) return;
+    if (!h.todoItems || !h.todoItems.length) h.todoItems = parseTodo(h.todo);
+    const it = h.todoItems[+a.dataset.i]; if (!it) return; it.done = !it.done;
+    a.closest(".todo").classList.toggle("done", it.done);
+    const all = h.todoItems.every(x => x.done);
+    if (all) { h.todoDone = true; h.todoDoneAt = Date.now(); }
+    await saveDoc("hours/" + h.id, h);
+    if (all) { toast("All done - off the list and your calendar."); setTimeout(render, 450); }
+    return;
+  }
+  if (act === "todoKind" && state.draft) {
+    const d = state.draft; d.todoItems = parseTodo(d.todo, d.todoItems);
+    const it = d.todoItems[+a.dataset.i]; if (!it) return;
+    const ks = Object.keys(TODO_KINDS); it.kind = ks[(ks.indexOf(it.kind) + 1) % ks.length]; it.kindSet = true;
+    (S().todoKindMemo || (S().todoKindMemo = {}))[todoNorm(it.t)] = it.kind; saveSettings(); render(); return;
+  }
+  if (act === "todoSugAdd" && state.draft) { const d = state.draft; d.todo = String(d.todo || "").replace(/[\s,]+$/, "") + (String(d.todo || "").trim() ? ", " : "") + a.dataset.v; d.todoItems = parseTodo(d.todo, d.todoItems); render(); return; }
+  if (act === "todoSugHide" && state.draft) { const d = state.draft; d.todoNoSug = (d.todoNoSug || []).concat(todoSuggest(d).map(todoNorm)); render(); return; }
   if (act === "todoDone") {
     const h = state.hours.find(x => x.id === a.dataset.id); if (!h) return;
     const row = a.closest(".todo"); if (row) row.classList.add("done");
@@ -2615,7 +2709,7 @@ document.addEventListener("click", async e => {
   else if (act === "clockOut") await clockOut();
   else if (act === "newHour") { state.draft = { id: uid(), job: state.clockJob || "", person: S().shareholders[0] || "", date: today(), hours: null, _manual: true, created: Date.now() }; go("hour-" + state.draft.id); }
   else if (act === "hourMode") { const h = state.draft; if (!h) return; if (a.dataset.m === "manual") { h._manual = true; if (num(h.hours) === null) h.hours = r2(hoursOf(h)) || null; h.date = hourDate(h) || today(); } else { delete h._manual; h.hours = null; if (!h.start) h.start = (h.date || today()) + "T08:00:00"; } render(); }
-  else if (act === "saveHour") { const h = state.draft; if (!h) return; if (num(h.hours) === null && !(h.start && h.end) && !(h.start && !h.end)) { toast("Add the hours, or a start and end time.", "err"); return; } if (h.start && h.start.length === 16) h.start += ":00"; if (h.end && h.end.length === 16) h.end += ":00"; if (h.end && h.start && h.end < h.start) { toast("End is before start.", "err"); return; } if (!String(h.todo || "").trim()) { delete h.todo; delete h.todoAt; delete h.todoDone; } else if (!h.todoAt) h.todoAt = todoDefaultAt(hourDate(h) || today()); if (h.todoAt && h.todoAt.length === 16) h.todoAt += ":00";
+  else if (act === "saveHour") { const h = state.draft; if (!h) return; if (num(h.hours) === null && !(h.start && h.end) && !(h.start && !h.end)) { toast("Add the hours, or a start and end time.", "err"); return; } if (h.start && h.start.length === 16) h.start += ":00"; if (h.end && h.end.length === 16) h.end += ":00"; if (h.end && h.start && h.end < h.start) { toast("End is before start.", "err"); return; } if (!String(h.todo || "").trim()) { delete h.todo; delete h.todoAt; delete h.todoDone; } else { if (!h.todoAt) h.todoAt = todoDefaultAt(hourDate(h) || today()); h.todoItems = parseTodo(h.todo, h.todoItems); if (h.todoItems.length && h.todoItems.every(x => x.done)) h.todoDone = true; } if (h.todoAt && h.todoAt.length === 16) h.todoAt += ":00";
     const clean = {}; for (const k in h) if (!k.startsWith("_")) clean[k] = h[k]; await saveDoc("hours/" + h.id, clean); state.draft = null; toast(clean.todo && !clean.todoDone ? "Time saved. Reminder set for " + todoWhenLabel(clean.todoAt) + "." : "Time saved."); go("hours"); if (clean.job) tripForTime(clean.job, hourDate(clean)); }
   else if (act === "delHour") { if (a.dataset.confirm) { await delDoc("hours/" + state.draft.id); state.draft = null; go("hours"); } else { a.dataset.confirm = 1; a.textContent = "Tap again to delete"; } }
 });
@@ -3535,6 +3629,7 @@ function calCard() {
     <label class="check"><input type="checkbox" data-calopt="hours" ${s.cal_hours !== false ? "checked" : ""}> Hours (clock in/out and added time)</label>
     <label class="check"><input type="checkbox" data-calopt="todo" ${s.cal_todo !== false ? "checked" : ""}> To-dos from time entries, with a phone notification</label>
     ${field("To-do reminders default to the next day at", "set.todoTime", s.todoTime || "07:00", { type: "time" })}
+    <label class="check"><input type="checkbox" data-calopt="sug" ${s.todoSuggest !== false ? "checked" : ""}> Show "Forget anything?" suggestions on to-dos</label>
     ${field("Inspection length (hours)", "set.inspHours", s.inspHours || 3, { type: "number" })}
     <div class="btns">${on ? `<button class="btn" data-action="calRun">${ico("clock")} Update now</button><button class="btn ghost" data-action="calOff">Turn off</button>` : `<button class="btn primary" data-action="calOn">Turn on calendar sync</button>`}</div>
     ${on ? `<p class="hint">To see these on another Google account or your iPhone: in Google Calendar on a computer, open each calendar's Settings and sharing, then add that email. On iPhone, add the pilonhomes Google account under Settings › Calendar › Accounts.</p>` : ""}
@@ -3553,7 +3648,7 @@ async function calCall(body, btn, busy) {
   }
   render();
 }
-document.addEventListener("change", e => { const k = e.target.dataset && e.target.dataset.calopt; if (k) { S()["cal_" + k] = e.target.checked; saveSettings(); } });
+document.addEventListener("change", e => { const k = e.target.dataset && e.target.dataset.calopt; if (k === "sug") { S().todoSuggest = e.target.checked; saveSettings(); } else if (k) { S()["cal_" + k] = e.target.checked; saveSettings(); } });
 document.addEventListener("click", async e => {
   const a = e.target.closest("[data-action]"); if (!a) return;
   if (a.dataset.action === "calOn") await calCall({ on: true }, a, "Setting up the calendars...");
