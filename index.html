@@ -230,6 +230,8 @@ nav.nav a.on { color: var(--accent); }
 .todot { font-weight: 600; overflow-wrap: anywhere; } .todo .muted svg { width: 12px; height: 12px; vertical-align: -1px; }
 .tick { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--accent); background: transparent; margin-top: 1px; cursor: pointer; }
 .todo.done .tick { background: var(--accent); }
+.invsec { border-bottom: 1px dashed var(--line); padding: 6px 0 8px; } .invsec .amt { align-self: flex-end; padding-bottom: 10px; font-weight: 700; white-space: nowrap; }
+.matcmp h4 .chip { margin-left: 6px; vertical-align: 1px; text-transform: none; letter-spacing: 0; font-weight: 600; }
 .todoh { padding: 8px 0 4px; border-top: 1px solid var(--line); } .todoh:first-of-type { border-top: 0; } .todoh > a { text-decoration: none; }
 .tgrp { margin: 4px 0 0 2px; } .tgl { font: 800 11px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 6px 0 0; }
 .tgrp .todo { border-top: 0; padding: 5px 0; align-items: center; } .tgrp .tick { width: 22px; height: 22px; }
@@ -385,28 +387,29 @@ function lineCalc(line, S, rates) {
   const markup = num(line.markup) !== null ? +line.markup : S.markup;
   const materials = r2(matCost * (1 + markup));
   const other = N(line.other);
-  return { std, unit: rate ? rate.unit : "", labour, materials, other, total: r2(labour + materials + other), hours: S.hourly ? labour / S.hourly : 0 };
+  return { std, unit: rate ? rate.unit : "", labour, materials, matCost: r2(matCost), other, total: r2(labour + materials + other), hours: S.hourly ? labour / S.hourly : 0 };
 }
 function jobCalc(job, S, rates) {
   const secs = (job.sections || []).map((s, i) => {
     const lines = (job.lines || []).map((l, li) => ({ l, li })).filter(x => +x.l.sec === i);
     const c = lines.map(x => lineCalc(x.l, S, rates));
     const labour = r2(c.reduce((a, b) => a + b.labour, 0));
-    const materials = r2(c.reduce((a, b) => a + b.materials, 0));
+    const materials = r2(c.reduce((a, b) => a + b.materials, 0)), matCost = r2(c.reduce((a, b) => a + (b.matCost || 0), 0));
     const other = r2(c.reduce((a, b) => a + b.other, 0));
     const cost = r2(labour + materials + other);
     const cont = num(s.cont) !== null ? +s.cont : S.contingency;
     const raw = cost * (1 + cont);
     let price = raw <= 0 ? 0 : (S.roundTo > 0 ? Math.ceil(raw / S.roundTo - 1e-9) * S.roundTo : r2(raw));
     if (s.na) price = 0;
-    return { name: s.name, na: !!s.na, labour, materials, other, cost, cont, price, hours: S.hourly ? labour / S.hourly : 0, lines };
+    return { name: s.name, na: !!s.na, labour, materials, matCost, other, cost, cont, price, hours: S.hourly ? labour / S.hourly : 0, lines };
   });
   const subtotal = r2(secs.reduce((a, b) => a + b.price, 0));
   const pstOn = jobPst(job, S, job.quoteDate);
   const gst = jobGst(job, S, job.quoteDate) ? r2(subtotal * S.gst) : 0, pst = pstOn ? r2(subtotal * S.pst) : 0;
   const total = r2(subtotal + gst + pst);
   const cost = r2(secs.reduce((a, b) => a + (b.na ? 0 : b.cost), 0));
-  return { secs, subtotal, gst, pst, total, deposit: S.deposit > 0 ? Math.round(total * S.deposit) : 0, cost,
+  const matCost = r2(secs.reduce((a, b) => a + (b.na ? 0 : b.matCost), 0));
+  return { secs, subtotal, gst, pst, total, deposit: S.deposit > 0 ? Math.round(total * S.deposit) : 0, cost, matCost,
            hours: secs.reduce((a, b) => a + (b.na ? 0 : b.hours), 0) };
 }
 // before the GST/PST registration date (Settings), nothing is charged unless a job says otherwise
@@ -426,12 +429,14 @@ function invoiceCalc(job, S, rates) {
   const changes = r2((inv.changes || []).reduce((a, c) => a + N(c.amount), 0));
   // an invoice-only job bills its invoice lines only - never estimate lines as well
   const quoted = job.direct ? 0 : q.subtotal;
-  const subtotal = r2(quoted + changes);
+  const gross = r2(quoted + changes), disc = inv.discount, dv = disc ? N(disc.value) : 0;
+  const discount = dv > 0 ? r2(Math.min(gross, disc.type === "amt" ? dv : gross * dv / 100)) : 0;
+  const subtotal = r2(gross - discount);
   const d = inv.date || job.quoteDate, pstOn = jobPst(job, S, d);
   const gst = jobGst(job, S, d) ? r2(subtotal * S.gst) : 0, pst = pstOn ? r2(subtotal * S.pst) : 0;
   const total = r2(subtotal + gst + pst);
   const paid = r2(N(inv.deposit) + (inv.payments || []).reduce((a, p) => a + N(p.amount), 0));
-  return { quoted, changes, subtotal, gst, pst, total, deposit: N(inv.deposit), paid, balance: r2(total - paid), q };
+  return { quoted, changes, gross, discount, disc, subtotal, gst, pst, total, deposit: N(inv.deposit), paid, balance: r2(total - paid), q };
 }
 
 // ---- receipts
@@ -763,7 +768,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "26 \u00b7 Dec 16, 2026";
+const APP_VERSION = "28 \u00b7 Dec 16, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -1224,25 +1229,96 @@ function vJobCosts(j) {
   ${p.trips.length ? p.trips.map(t => tripRow(t, tc)).join("") : `<p class="muted">Trips tagged with job ${esc(j.number)} show here.</p>`}</section>
   <p class="hint">Estimated cost when quoted: ${money(p.estCost)}. Profit = ${p.invoiced ? "invoice" : "quote"} subtotal - receipts (after GST/PST credits) - mileage allowance. Your own labour isn't subtracted - it's what the profit pays.</p>`;
 }
+// ---------------- Materials: estimate vs receipts, and invoice wording ----------------
+const MAT_CAT = /^Job materials/;
+function matCompare(j) {
+  const q = jobCalc(j, S(), RATES()), est = r2(q.matCost || 0);
+  const rcs = state.receipts.filter(r => r.job && r.job === j.number && MAT_CAT.test(r.category || ""));
+  const actual = r2(rcs.reduce((a, r) => a + receiptCalc(r, S(), CATS).netCost, 0));
+  return { est, actual, n: rcs.length, diff: r2(actual - est) };
+}
+const MAT_DESC = "Additional materials (actual cost over estimate)";
+// Bill only the overage, never a credit. Kept in step with receipts until the invoice is sent.
+function syncMatLine(j) {
+  const inv = j.invoice; if (!inv || j.direct) return false;
+  if (inv.sent || inv.matAuto === false) return false;
+  const m = matCompare(j), over = m.est > 0 || m.actual > 0 ? m.diff : 0;
+  const amt = over > 0.5 ? r2(over * (inv.matMarkup ? 1 + S().markup : 1)) : 0;
+  inv.changes = inv.changes || [];
+  const i = inv.changes.findIndex(x => x.auto === "mat");
+  if (amt > 0) {
+    if (i < 0) { inv.changes.push({ desc: MAT_DESC, amount: amt, auto: "mat" }); return true; }
+    if (inv.changes[i].amount !== amt) { inv.changes[i].amount = amt; return true; }
+    return false;
+  }
+  if (i >= 0) { inv.changes.splice(i, 1); return true; }
+  return false;
+}
+function matCard(j) {
+  if (j.direct) return "";
+  const inv = j.invoice, m = matCompare(j), line = (inv.changes || []).find(x => x.auto === "mat");
+  if (!m.est && !m.n) return "";
+  const under = m.diff < -0.5, over = m.diff > 0.5;
+  return `<section class="card matcmp"><h4>Materials: estimate vs receipts <span class="chip">Only you see this</span></h4>
+    ${trow("Estimated materials (at cost)", m.est)}${trow("Receipts: job materials, after tax credits (" + m.n + ")", m.actual)}
+    <div class="banner ${over ? "warn" : under ? "ok" : ""}" style="display:block;margin-top:8px">${over ? `<b>Over by ${money(m.diff)}.</b> ${line ? `Added to the invoice as "${esc(line.desc)}": ${money(line.amount)}${inv.matMarkup ? " (with your " + pct(S().markup) + " markup)" : " (at cost)"}.` : inv.matAuto === false ? "Not billed - you turned that off." : inv.sent ? "The invoice was already sent, so nothing was added." : ""}`
+      : under ? `<b>Under by ${money(-m.diff)}.</b> Not credited - the quoted price stands, so that's extra margin.` : `<b>On budget.</b> Receipts match the estimate.`}</div>
+    ${m.n ? "" : `<p class="hint">No job-materials receipts on this job yet. Receipts count when their category is "Job materials" and they're tagged to job ${esc(j.number)}.</p>`}
+    <label class="check"><input type="checkbox" data-matopt="auto" ${inv.matAuto !== false ? "checked" : ""}> Bill the overage automatically when receipts exceed the estimate</label>
+    ${inv.matAuto !== false ? `<label class="check"><input type="checkbox" data-matopt="markup" ${inv.matMarkup ? "checked" : ""}> Add my ${pct(S().markup)} markup to the overage</label>` : ""}
+  </section>`;
+}
+document.addEventListener("change", async e => {
+  const k = e.target.dataset && e.target.dataset.matopt; if (!k) return;
+  const id = (route().match(/^job-([^-]+)/) || [])[1], j = id && jobById(id); if (!j || !j.invoice) return;
+  if (k === "auto") { j.invoice.matAuto = e.target.checked; if (!e.target.checked) { const i = (j.invoice.changes || []).findIndex(x => x.auto === "mat"); if (i >= 0) j.invoice.changes.splice(i, 1); } }
+  else j.invoice.matMarkup = e.target.checked;
+  syncMatLine(j); await saveDoc("jobs/" + j.id, j); render();
+});
+// Invoice wording per quoted section: starts as the quote's text, editable without changing the quote
+function invSecText(j, i) {
+  const t = (j.invoice && j.invoice.secText || {})[i] || {};
+  return { name: t.name ?? j.sections[i].name, desc: t.desc ?? (j.sections[i].desc || "") };
+}
+function invWorkCard(j, c) {
+  const secs = c.q.secs.map((s, i) => Object.assign({ i }, s)).filter(s => !s.na && s.price);
+  const edited = j.invoice.secText && Object.keys(j.invoice.secText).length;
+  return `<section class="card form"><div class="bar"><h4>Work completed (as it reads on the invoice)</h4>${edited ? `<button class="btn sm ghost" data-action="secTextReset">Reset to quote wording</button>` : ""}</div>
+    <p class="hint">Filled in from the quote. Edit it to describe what was actually done - the quote itself doesn't change.</p>
+    ${secs.map(s => { const t = invSecText(j, s.i); return `<div class="invsec"><div class="lrow">${field("Section", "job.invoice.secText." + s.i + ".name", t.name, { cls: "grow" })}<div class="amt">${money(s.price)}</div></div>
+      ${field("Description", "job.invoice.secText." + s.i + ".desc", t.desc, { type: "textarea", rows: Math.min(6, Math.max(2, t.desc.split("\n").length + 1)) })}</div>`; }).join("")}
+    ${trow("Quoted subtotal", c.quoted, true)}
+  </section>`;
+}
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-action]"); if (!a || a.dataset.action !== "secTextReset") return;
+  const id = (route().match(/^job-([^-]+)/) || [])[1], j = id && jobById(id); if (!j || !j.invoice) return;
+  if (a.dataset.confirm !== "1") { a.dataset.confirm = "1"; a.textContent = "Tap again to reset"; return; }
+  delete j.invoice.secText; await saveDoc("jobs/" + j.id, j); render();
+});
+
 function vJobInvoice(j) {
   const inv = j.invoice;
   if (!inv) return `<div class="empty"><p>Turn the quote into an invoice when the work is done. Quoted sections carry over; add change orders, allowance credits and payments.</p><button class="btn primary" data-action="makeInvoice">Create invoice</button></div>`;
+  if (syncMatLine(j)) saveDoc("jobs/" + j.id, j);
   const c = invoiceCalc(j, S(), RATES());
   return `${vPayCard(j)}<section class="card form">
     <div class="grid2">${field("Invoice #", "job.invoice.number", inv.number)}${field("Invoice date", "job.invoice.date", inv.date, { type: "date" })}</div>
     <p class="hint">Due ${inv.date ? addDays(inv.date, S().payTerms) : "-"} (${S().payTerms} days). GST/PST are owed for the period of the invoice date.</p>
   </section>
-  ${j.direct ? "" : `<section class="card"><h4>Quoted work</h4>${c.q.secs.filter(s => !s.na && s.price).map(s => trow(s.name, s.price)).join("")}${trow("Quoted subtotal", c.quoted, true)}</section>`}
+  ${j.direct ? "" : invWorkCard(j, c)}
+  ${matCard(j)}
   <section class="card form"><div class="bar"><h4>${j.direct ? "Invoice lines" : "Change orders & adjustments"}</h4><button class="btn sm" data-action="addChange">${ico("plus")} Add ${j.direct ? "line" : ""}</button></div>
     ${(inv.changes || []).map((ch, i) => `<div class="lrow">${field("Description", "job.invoice.changes." + i + ".desc", ch.desc, { cls: "grow" })}${field("Amount", "job.invoice.changes." + i + ".amount", ch.amount, { type: "number", cls: "w120" })}<button class="icon" data-action="delChange" data-i="${i}" aria-label="Remove">${ico("x")}</button></div>`).join("") || `<p class="muted sm">${j.direct ? "Add what you're billing for, e.g. Home inspection - 123 Main St, $550." : "Extra work the client approved, or allowance credits (negative amounts)."}</p>`}
   </section>
+  ${discEditor(inv.discount, "job.invoice.discount")}
   <section class="card form"><h4>Payments</h4>
     ${field("Deposit received", "job.invoice.deposit", inv.deposit, { type: "number" })}
     ${(inv.payments || []).map((p, i) => `<div class="lrow">${field("Date", "job.invoice.payments." + i + ".date", p.date, { type: "date" })}${field("Amount", "job.invoice.payments." + i + ".amount", p.amount, { type: "number", cls: "w120" })}${field("Method", "job.invoice.payments." + i + ".method", p.method, { type: "select", options: ["e-Transfer", "Cheque", "Cash", "Credit card", "Other"] })}<button class="icon" data-action="delPayment" data-i="${i}" aria-label="Remove">${ico("x")}</button></div>`).join("")}
     <button class="btn sm" data-action="addPayment">${ico("plus")} Record payment</button>
     ${field("Notes on invoice", "job.invoice.notes", inv.notes, { type: "textarea", rows: 2, ph: "Warranty, thank-you, care instructions..." })}
   </section>
-  <section class="card totals">${trow("Subtotal", c.subtotal)}${c.gst ? trow("GST", c.gst) : ""}${c.pst ? trow("PST", c.pst) : ""}${trow("Total", c.total, true)}${trow("Paid", -c.paid)}${trow("Balance due", c.balance, true)}</section>
+  <section class="card totals">${discTotalsRows(c)}${trow("Subtotal", c.subtotal)}${c.gst ? trow("GST", c.gst) : ""}${c.pst ? trow("PST", c.pst) : ""}${trow("Total", c.total, true)}${trow("Paid", -c.paid)}${trow("Balance due", c.balance, true)}</section>
   ${sendCard(j, "invoice")}`;
 }
 function addDays(d, n) { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() + (+n || 0)); return x.toISOString().slice(0, 10); }
@@ -1427,6 +1503,7 @@ function vSettings() {
     <p class="hint">Quotes and invoices dated before this charge no GST or PST - for work you did before you were registered. Leave blank once it doesn't matter.</p>
     <label class="check"><input type="checkbox" data-bind="set.pstOnInspections" ${s.pstOnInspections ? "checked" : ""}> Charge PST on home inspections (confirm with Saskatchewan Finance)</label>
   </section>
+  ${vDiscountSettings()}
   ${vInspServices()}
   ${vPricing()}
   ${typeof calCard === "function" ? calCard() : ""}
@@ -1539,6 +1616,7 @@ function onInput(e, isChange) {
   if (root === "newrate") { state.newrate = state.newrate || {}; state.newrate[path] = val; return; }
   if (root === "set") {
     if (path === "autoTripsOn") { S().autoTrips = el.checked; saveSettings(); return; }
+    if (path.startsWith("discounts.")) { setPath(S(), path, el.type === "number" ? num(val) : val); saveSettings(); return; }
     if (path.startsWith("inspPricing.")) { setPath(S(), path, el.type === "number" ? num(val) : val); saveSettings(); return; }
     if (path.startsWith("inspServices.")) { setPath(S(), path, el.type === "number" ? num(val) : val); saveSettings(); return; }
     if (path === "shareholdersTxt") { S().shareholders = val.split(",").map(x => x.trim()).filter(Boolean); }
@@ -1550,7 +1628,7 @@ function onInput(e, isChange) {
   if (root === "book") {
     if (!state.book) return;
     const b = state.book;
-    setPath(b, path, el.type === "checkbox" ? el.checked : /^(mileage|km|built|sqft)$|\.(price|qty)$/.test(path) ? num(val) : val);
+    setPath(b, path, el.type === "checkbox" ? el.checked : /^(mileage|km|built|sqft|discount\.value)$|\.(price|qty)$/.test(path) ? num(val) : val);
     if (/^services\.\d+\.price$/.test(path)) b.services[+path.split(".")[1]].manual = true;
     if (path === "mileage") b.mileageManual = num(val) !== null;
     if (path === "km") b.kmNote = "";
@@ -1568,6 +1646,7 @@ function onInput(e, isChange) {
     const j = curJob(); if (!j) return;
     if (/^sections\.\d+\.contPct$/.test(path)) { const i = +path.split(".")[1]; j.sections[i].cont = num(val) === null ? null : num(val) / 100; }
     else if (path === "pst") j.pst = val === "yes" ? true : val === "no" ? false : null;
+    else if (path === "invoice.discount.value") { if (j.invoice && j.invoice.discount) j.invoice.discount.value = num(val); }
     else if (path === "pinTxt") { if (!isChange) return; const p = pinFromText(val); if (val.trim() && !p) { toast("Couldn't read a location from that. Paste a Google Maps link or coordinates like 53.21,-105.77.", "err"); return; } if (p) j.pin = p; else delete j.pin; delete j.route; setTimeout(render, 0); }
     else setPath(j, path, NUMERIC.test("." + path) && el.type !== "date" ? num(val) : val);
     if (path === "project" && isChange) { const t = detectType(val, SECDATA()); if (t !== j.type && (j.type === "Custom" || !j.lines.length)) applyType(j, t); if (/inspect/i.test(val) && !j.lines.length) { if (j.direct) j.line = "Inspection"; else setupInspection(j); } }
@@ -1618,7 +1697,7 @@ document.addEventListener("click", async e => {
     else if (act === "pdf" || act === "pdfDownload") await makePdf(j, a.dataset.kind, act === "pdf" ? "drive" : "download", a);
     else if (act === "makeInvoice") { j.invoice = { number: j.number, date: today(), changes: [], deposit: null, payments: [], notes: "" }; j.status = "Invoiced"; saveJob(j); render(); }
     else if (act === "addChange") { j.invoice.changes.push({ desc: "", amount: null }); saveJob(j); render(); }
-    else if (act === "delChange") { j.invoice.changes.splice(+a.dataset.i, 1); saveJob(j); render(); }
+    else if (act === "delChange") { const gone = j.invoice.changes.splice(+a.dataset.i, 1)[0]; if (gone && gone.auto === "mat") j.invoice.matAuto = false; saveJob(j); render(); }
     else if (act === "addPayment") { j.invoice.payments.push({ date: today(), amount: null, method: "e-Transfer" }); saveJob(j); render(); }
     else if (act === "delPayment") { j.invoice.payments.splice(+a.dataset.i, 1); saveJob(j); render(); }
     else if (act === "snap") pickPhoto(a.dataset.job || "", true);
@@ -1895,9 +1974,11 @@ function sendCard(j, kind) {
 }
 function previewDoc(j, kind) {
   const s = S(), qc = jobCalc(j, s, RATES()), ic = kind === "invoice" ? invoiceCalc(j, s, RATES()) : null;
-  const rows = kind === "invoice" && j.direct ? "" : qc.secs.map((sc, i) => sc.na || !sc.price ? "" : `<tr><td><b>${esc(j.sections[i].name)}</b></td><td class="pre">${esc(j.sections[i].desc || "")}</td><td>${money(sc.price)}</td></tr>`).join("");
+  if (kind === "invoice" && syncMatLine(j)) saveDoc("jobs/" + j.id, j);
+  const tx = i => kind === "invoice" ? invSecText(j, i) : { name: j.sections[i].name, desc: j.sections[i].desc || "" };
+  const rows = kind === "invoice" && j.direct ? "" : qc.secs.map((sc, i) => sc.na || !sc.price ? "" : `<tr><td><b>${esc(tx(i).name)}</b></td><td class="pre">${esc(tx(i).desc)}</td><td>${money(sc.price)}</td></tr>`).join("");
   const tot = kind === "invoice"
-    ? trow("Subtotal", ic.subtotal) + (ic.gst ? trow("GST", ic.gst) : "") + (ic.pst ? trow("PST", ic.pst) : "") + trow("Total", ic.total, true) + trow("Paid", -ic.paid) + trow("Balance due", ic.balance, true)
+    ? discTotalsRows(ic) + trow("Subtotal", ic.subtotal) + (ic.gst ? trow("GST", ic.gst) : "") + (ic.pst ? trow("PST", ic.pst) : "") + trow("Total", ic.total, true) + trow("Paid", -ic.paid) + trow("Balance due", ic.balance, true)
     : trow("Subtotal", qc.subtotal) + (qc.gst ? trow("GST", qc.gst) : "") + (qc.pst ? trow("PST", qc.pst) : "") + trow("Total", qc.total, true);
   return `<div class="paper"><div class="phead"><img src="${LOGO}" alt="${esc(s.bizName)}"><div><b>${kind === "invoice" ? "INVOICE" : "QUOTE"}</b><div class="sm">#${esc(kind === "invoice" ? j.invoice.number : j.number)} \u00b7 ${esc(fmtDate(kind === "invoice" ? j.invoice.date : j.quoteDate))}</div></div></div>
     <div class="sm muted">${esc(s.address)} \u00b7 ${esc(s.phone)}</div>
@@ -2041,6 +2122,41 @@ document.addEventListener("click", e => {
 });
 let lookupListing = async q => { throw new Error("Looking up an MLS® number works in the Google version of the app."); };
 
+// ---------------- Discounts (friends & family, SRPSD, custom) ----------------
+function discPresets() { return S().discounts || (S().discounts = [{ name: "Friends & family", pct: 10 }, { name: "SRPSD staff", pct: 10 }]); }
+function discLabel(d) { if (!d || !num(d.value)) return ""; return "Discount" + (d.label ? ": " + d.label : "") + (d.type === "amt" ? "" : " (" + (+d.value) + "%)"); }
+function discTotalsRows(c) { return c.discount ? trow("Subtotal before discount", c.gross) + trow(discLabel(c.disc), -c.discount) : ""; }
+function discEditor(d, path) {
+  d = d || {}; const P = discPresets(), cur = !num(d.value) ? "" : P.findIndex(x => x.name === d.label && d.type !== "amt" && +x.pct === +d.value);
+  return `<section class="card form"><h4>Discount</h4>
+    <div class="chips">${`<button class="chipbtn ${cur === "" ? "on" : ""}" data-action="discSet" data-p="${path}" data-k="none">None</button>`}${P.map((x, i) => `<button class="chipbtn ${cur === i ? "on" : ""}" data-action="discSet" data-p="${path}" data-k="${i}">${esc(x.name)} ${+x.pct}%</button>`).join("")}<button class="chipbtn ${num(d.value) && cur === -1 ? "on" : ""}" data-action="discSet" data-p="${path}" data-k="custom">Custom</button></div>
+    ${num(d.value) || d.custom ? `<div class="lrow">${field("Shown on invoice as", path + ".label", d.label || "", { cls: "grow", ph: "e.g. Friends & family" })}${field(d.type === "amt" ? "Amount $" : "Percent %", path + ".value", d.value ?? "", { type: "number", cls: "w90" })}<button class="btn sm ghost" data-action="discType" data-p="${path}">${d.type === "amt" ? "Use %" : "Use $"}</button></div>
+    <p class="hint">Taken off before GST/PST, so the tax is on the discounted price. Shows on the invoice as its own line.</p>` : `<p class="hint">Set your standard discounts in Settings › Discounts.</p>`}
+  </section>`;
+}
+function discTarget(path) { // "job.invoice.discount" or "book.discount"
+  if (path.startsWith("book.")) { const b = state.book; return b ? [b, "discount"] : null; }
+  const id = (route().match(/^job-([^-]+)/) || [])[1], j = id && jobById(id); if (!j || !j.invoice) return null; return [j.invoice, "discount", j];
+}
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-action]"); if (!a) return; const act = a.dataset.action;
+  if (act === "discSet" || act === "discType") {
+    const t = discTarget(a.dataset.p); if (!t) return; const [o, k, j] = t;
+    if (act === "discType") { const d = o[k] || {}; d.type = d.type === "amt" ? "pct" : "amt"; d.value = null; o[k] = d; }
+    else if (a.dataset.k === "none") delete o[k];
+    else if (a.dataset.k === "custom") o[k] = { label: "", type: "pct", value: null, custom: true };
+    else { const x = discPresets()[+a.dataset.k]; o[k] = { label: x.name, type: "pct", value: +x.pct }; }
+    if (j) await saveDoc("jobs/" + j.id, j);
+    render();
+  } else if (act === "discAdd") { discPresets().push({ name: "New discount", pct: 10 }); saveSettings(); render(); }
+  else if (act === "discDel") { discPresets().splice(+a.dataset.i, 1); saveSettings(); render(); }
+});
+function vDiscountSettings() {
+  return `<section class="card form"><h4>Discounts</h4><p class="hint">Quick picks on invoices and bookings. You can still type a custom discount on any invoice.</p>
+    ${discPresets().map((x, i) => `<div class="lrow"><input class="grow" data-bind="set.discounts.${i}.name" value="${esc(x.name)}" aria-label="Discount name"><input class="w60" type="number" inputmode="decimal" step="any" data-bind="set.discounts.${i}.pct" value="${esc(x.pct ?? "")}" aria-label="Percent"><span class="sm">%</span><button class="icon" data-action="discDel" data-i="${i}" aria-label="Remove">${ico("x")}</button></div>`).join("")}
+    <button class="btn sm" data-action="discAdd">${ico("plus")} Add discount</button></section>`;
+}
+
 // ---------------- Book an inspection (one screen, one tap) ----------------
 // Fill in the house, people, services and agents, tap Save inspection: the job and invoice are made,
 // the client gets the confirmation + agreement + invoice, and the job goes to Inspector.
@@ -2060,7 +2176,7 @@ function vBook() {
   if (!b.mileageManual) { const tc = travelCharge(b.km); if (tc !== null) b.mileage = tc || null; }
   const L = b.listing;
   const lines = bookingLines(b), d = String(b.when || "").slice(0, 10) || today();
-  const fake = { direct: true, line: "Inspection", quoteDate: d, sections: [], lines: [], invoice: { date: d, changes: lines, payments: [] } }, c = invoiceCalc(fake, S(), RATES());
+  const fake = { direct: true, line: "Inspection", quoteDate: d, sections: [], lines: [], invoice: { date: d, changes: lines, payments: [], discount: b.discount } }, c = invoiceCalc(fake, S(), RATES());
   const bf = (label, path, v, o) => field(label, "book." + path, v, o);
   const person = (p, i) => `<div class="person"><div class="grid2">${bf("Name", "people." + i + ".name", p.name)}${bf("Relationship", "people." + i + ".role", p.role || "Co-buyer", { type: "select", options: ["Co-buyer", "Spouse / partner", "Family", "Other"] })}</div>
     <div class="grid2">${bf("Email", "people." + i + ".email", p.email, { type: "email" })}${bf("Phone", "people." + i + ".phone", p.phone, { type: "tel" })}</div><button class="btn sm ghost" data-action="bkDelPerson" data-i="${i}">${ico("x")} Remove</button></div>`;
@@ -2087,9 +2203,10 @@ function vBook() {
     ${b.services.map((x, i) => `${x.tiered && x.on ? `<p class="hint tierline">${esc(tp.parts.join(" · "))}${x.manual ? ` · <b>you set ${money0(x.price)}</b> <button class="linkbtn" data-action="bkTierReset" data-i="${i}">use tier price</button>` : ""}</p>` : ""}<div class="svc ${x.on ? "on" : ""}"><label class="check"><input type="checkbox" data-bksvc="${i}" ${x.on ? "checked" : ""}> ${esc(x.name)}</label>${x.on && /suite/i.test(x.name) ? `<input class="w60" type="number" inputmode="numeric" min="1" data-bind="book.services.${i}.qty" value="${esc(x.qty || 1)}" aria-label="How many">` : ""}<input class="w90" type="number" inputmode="decimal" step="any" data-bind="book.services.${i}.price" value="${esc(x.price ?? "")}" aria-label="${esc(x.name)} price"></div>`).join("")}
     <div class="grid2">${bf("Mileage charge $", "mileage", b.mileage, { type: "number", ph: "0" })}<div class="lrow">${bf("Round-trip km", "km", b.km, { type: "number", ph: routeKm.real ? "auto" : "optional", cls: "grow" })}${routeKm.real ? `<button class="icon" data-action="bkKm" aria-label="Work out km from ${esc(homeBase())}">${ico("car")}</button>` : ""}</div></div>
     ${b.kmNote ? `<p class="hint">${esc(b.kmNote)}</p>` : ""}
-    <div class="totals">${trow("Subtotal", c.subtotal)}${c.gst ? trow("GST", c.gst) : ""}${c.pst ? trow("PST", c.pst) : ""}${trow("Total", c.total, true)}</div>
+    <div class="totals">${discTotalsRows(c)}${trow("Subtotal", c.subtotal)}${c.gst ? trow("GST", c.gst) : ""}${c.pst ? trow("PST", c.pst) : ""}${trow("Total", c.total, true)}</div>
     <p class="hint">Change the list and standard prices in Settings › Inspection services.</p>
   </section>
+  ${discEditor(b.discount, "book.discount")}
   <section class="card form"><h4>Buyer's agent</h4>${agent("buyer", b.buyer)}
     ${b.showSeller ? `<h4>Seller's agent</h4>${agent("seller", b.seller)}` : `<button class="btn sm ghost" data-action="bkSeller">${ico("plus")} Add seller's agent</button>`}
   </section>
@@ -2113,7 +2230,7 @@ async function saveBooking(btn) {
     client: { name: b.client.name.trim(), email: b.client.email.trim(), phone: b.client.phone.trim() }, people: b.people.filter(p => p.name || p.email).map(p => ({ name: p.name.trim(), email: (p.email || "").trim(), phone: (p.phone || "").trim(), role: p.role || "Co-buyer" })),
     address: b.address.trim(), town: b.town.trim(), inspWhen: b.when || "", quoteDate: date, facts: { built: b.built || "", sqft: b.sqft || "", foundation: b.foundation || "" },
     agents: { buyer: ag(b.buyer), seller: b.showSeller ? ag(b.seller) : null }, mls: b.mls.trim(), listingUrl: (b.listing && b.listing.url) || "", summary: "", sections: [], lines: [], supplied: "", excluded: "", assumptions: "", extraTerms: "", created: Date.now(), booked: Date.now(),
-    invoice: { number, date, changes: lines.map((l, i) => i ? l : Object.assign({}, l, { desc: l.desc + " - " + [b.address.trim(), b.town.trim()].filter(Boolean).join(", ") })), deposit: null, payments: [], notes: "" } };
+    invoice: { number, date, discount: b.discount && num(b.discount.value) ? Object.assign({}, b.discount) : undefined, changes: lines.map((l, i) => i ? l : Object.assign({}, l, { desc: l.desc + " - " + [b.address.trim(), b.town.trim()].filter(Boolean).join(", ") })), deposit: null, payments: [], notes: "" } };
   state.jobs.push(job); await saveDoc("jobs/" + id, job);
   if (num(b.km)) { const t = { id: uid(), date, vehicle: "Personal vehicle", driver: S().shareholders[0] || "", from: ((S().address || "").split(",")[1] || "Home").trim(), to: [job.address, job.town].filter(Boolean).join(", "), purpose: "Home inspection - round trip", job: number, line: "Inspection", km: +b.km, odoStart: "", odoEnd: "", created: Date.now() }; state.trips.push(t); await saveDoc("trips/" + t.id, t); }
   else if (S().autoTrips !== false) await queueAutoTrip(job, date);
@@ -2312,6 +2429,7 @@ async function checkReport(j, btn, quiet) {
 
 // ---------------- PDF quote / invoice ----------------
 function buildPdf(j, kind) {
+  if (kind === "invoice" && j.invoice && syncMatLine(j)) saveDoc("jobs/" + j.id, j);
   const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit: "pt", format: "letter" });
   const s = S(), W = 612, M = 44, ink = [38, 38, 38], grey = [127, 127, 127];
   const qc = jobCalc(j, s, RATES()); const ic = kind === "invoice" ? invoiceCalc(j, s, RATES()) : null;
@@ -2332,7 +2450,8 @@ function buildPdf(j, kind) {
   for (let i = 0; i < 3; i++) { doc.setFont("helvetica", i ? "normal" : "bold"); doc.setFontSize(i ? 9.5 : 10.5); doc.text(String(cl[i] || ""), M, y + 15 + i * 13); doc.text(String(pr[i] || ""), 260, y + 15 + i * 13); }
   y += 62;
   if (kind === "quote" && j.summary) { doc.setFont("helvetica", "bold"); doc.setFontSize(7.5); doc.setTextColor(...grey); doc.text("PROJECT SUMMARY", M, y); doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(...ink); const t = doc.splitTextToSize(j.summary, W - 2 * M); doc.text(t, M, y + 13); y += 18 + t.length * 12; }
-  const body = j.direct ? [] : qc.secs.map((sc, i) => sc.na || !sc.price ? null : [j.sections[i].name, (j.sections[i].desc || "").trim(), money(sc.price)]).filter(Boolean);
+  const txt = i => kind === "invoice" ? invSecText(j, i) : { name: j.sections[i].name, desc: j.sections[i].desc || "" };
+  const body = j.direct ? [] : qc.secs.map((sc, i) => sc.na || !sc.price ? null : [txt(i).name, String(txt(i).desc || "").trim(), money(sc.price)]).filter(Boolean);
   if (body.length || kind === "quote") doc.autoTable({ startY: y + 4, head: [["SECTION", kind === "invoice" ? "WORK COMPLETED" : "DESCRIPTION OF WORK", "PRICE"]], body, theme: "plain", margin: { left: M, right: M },
     headStyles: { fillColor: ink, textColor: 255, fontSize: 8, fontStyle: "bold" }, bodyStyles: { fontSize: 9, textColor: ink, cellPadding: { top: 6, bottom: 6, left: 6, right: 6 } },
     columnStyles: { 0: { cellWidth: 130, fontStyle: "bold" }, 2: { cellWidth: 80, halign: "right", fontStyle: "bold" } },
@@ -2345,7 +2464,7 @@ function buildPdf(j, kind) {
     y = doc.lastAutoTable.finalY + 10;
   }
   const tot = kind === "invoice"
-    ? [["Subtotal", ic.subtotal]].concat(ic.gst ? [["GST (" + pct(s.gst) + ")", ic.gst]] : []).concat(ic.pst ? [["PST (" + pct(s.pst) + ")", ic.pst]] : []).concat([["Total", ic.total], ["Less: deposit & payments", -ic.paid], ["BALANCE DUE", ic.balance]])
+    ? (ic.discount ? [["Subtotal before discount", ic.gross], [discLabel(ic.disc), -ic.discount]] : []).concat([["Subtotal", ic.subtotal]]).concat(ic.gst ? [["GST (" + pct(s.gst) + ")", ic.gst]] : []).concat(ic.pst ? [["PST (" + pct(s.pst) + ")", ic.pst]] : []).concat([["Total", ic.total], ["Less: deposit & payments", -ic.paid], ["BALANCE DUE", ic.balance]])
     : [["Subtotal", qc.subtotal]].concat(qc.gst ? [["GST (" + pct(s.gst) + ")", qc.gst]] : []).concat(qc.pst ? [["PST (" + pct(s.pst) + ")", qc.pst]] : []).concat([["TOTAL", qc.total]]).concat(s.deposit > 0 ? [["Deposit to book (" + pct(s.deposit) + ")", qc.deposit]] : []);
   if (y > 640) { doc.addPage(); y = 50; }
   tot.forEach(([l, v]) => {
