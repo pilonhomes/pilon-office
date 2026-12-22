@@ -441,13 +441,20 @@ function invoiceCalc(job, S, rates) {
   // an invoice-only job bills its invoice lines only - never estimate lines as well
   const quoted = job.direct ? 0 : r2(q.subtotal + (inv.labAdj || []).reduce((a, b) => a + (+b || 0), 0));
   const gross = r2(quoted + changes), disc = inv.discount, dv = disc ? N(disc.value) : 0;
-  const discount = dv > 0 ? r2(Math.min(gross, disc.type === "amt" ? dv : gross * dv / 100)) : 0;
+  // discounts apply to labour only: the labour share of each quoted section, extra hours billed,
+  // and invoice lines / change orders that aren't materials or mileage
+  const notLab = /material|supplies|mileage|travel|printed report/i;
+  const labSecs = job.direct ? 0 : q.secs.reduce((a, s) => a + (s.na || !s.price ? 0 : s.price * (s.cost > 0 ? s.labour / s.cost : 1)), 0);
+  const labAdjT = job.direct ? 0 : (inv.labAdj || []).reduce((a, b) => a + (+b || 0), 0);
+  const labLines = (inv.changes || []).reduce((a, c) => a + (c.auto === "mat" || notLab.test(c.desc || "") ? 0 : N(c.amount)), 0);
+  const labBase = r2(Math.max(0, Math.min(gross, labSecs + labAdjT + labLines)));
+  const discount = dv > 0 ? r2(Math.min(labBase, disc.type === "amt" ? dv : labBase * dv / 100)) : 0;
   const subtotal = r2(gross - discount);
   const d = inv.date || job.quoteDate, pstOn = jobPst(job, S, d);
   const gst = jobGst(job, S, d) ? r2(subtotal * S.gst) : 0, pst = pstOn ? r2(subtotal * S.pst) : 0;
   const total = r2(subtotal + gst + pst);
   const paid = r2(N(inv.deposit) + (inv.payments || []).reduce((a, p) => a + N(p.amount), 0));
-  return { quoted, changes, gross, discount, disc, subtotal, gst, pst, total, deposit: N(inv.deposit), paid, balance: r2(total - paid), q };
+  return { quoted, changes, gross, labBase, discount, disc, subtotal, gst, pst, total, deposit: N(inv.deposit), paid, balance: r2(total - paid), q };
 }
 
 // ---- receipts
@@ -779,7 +786,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "32 \u00b7 Dec 22, 2026";
+const APP_VERSION = "33 \u00b7 Dec 22, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -2326,14 +2333,14 @@ let lookupListing = async q => { throw new Error("Looking up an MLS® number wor
 
 // ---------------- Discounts (friends & family, SRPSD, custom) ----------------
 function discPresets() { return S().discounts || (S().discounts = [{ name: "Friends & family", pct: 10 }, { name: "SRPSD staff", pct: 10 }]); }
-function discLabel(d) { if (!d || !num(d.value)) return ""; return "Discount" + (d.label ? ": " + d.label : "") + (d.type === "amt" ? "" : " (" + (+d.value) + "%)"); }
+function discLabel(d) { if (!d || !num(d.value)) return ""; return "Discount on labour" + (d.label ? ": " + d.label : "") + (d.type === "amt" ? "" : " (" + (+d.value) + "%)"); }
 function discTotalsRows(c) { return c.discount ? trow("Subtotal before discount", c.gross) + trow(discLabel(c.disc), -c.discount) : ""; }
 function discEditor(d, path) {
   d = d || {}; const P = discPresets(), cur = !num(d.value) ? "" : P.findIndex(x => x.name === d.label && d.type !== "amt" && +x.pct === +d.value);
   return `<section class="card form"><h4>Discount</h4>
     <div class="chips">${`<button class="chipbtn ${cur === "" ? "on" : ""}" data-action="discSet" data-p="${path}" data-k="none">None</button>`}${P.map((x, i) => `<button class="chipbtn ${cur === i ? "on" : ""}" data-action="discSet" data-p="${path}" data-k="${i}">${esc(x.name)} ${+x.pct}%</button>`).join("")}<button class="chipbtn ${num(d.value) && cur === -1 ? "on" : ""}" data-action="discSet" data-p="${path}" data-k="custom">Custom</button></div>
     ${num(d.value) || d.custom ? `<div class="lrow">${field("Shown on invoice as", path + ".label", d.label || "", { cls: "grow", ph: "e.g. Friends & family" })}${field(d.type === "amt" ? "Amount $" : "Percent %", path + ".value", d.value ?? "", { type: "number", cls: "w90" })}<button class="btn sm ghost" data-action="discType" data-p="${path}">${d.type === "amt" ? "Use %" : "Use $"}</button></div>
-    <p class="hint">Taken off before GST/PST, so the tax is on the discounted price. Shows on the invoice as its own line.</p>` : `<p class="hint">Set your standard discounts in Settings › Discounts.</p>`}
+    <p class="hint">Labour only - materials, the materials overage and mileage stay at full price. Taken off before GST/PST, and shows on the invoice as its own line.</p>` : `<p class="hint">Set your standard discounts in Settings › Discounts.</p>`}
   </section>`;
 }
 function discTarget(path) { // "job.invoice.discount" or "book.discount"
