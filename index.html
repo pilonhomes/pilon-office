@@ -779,7 +779,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "30 \u00b7 Dec 22, 2026";
+const APP_VERSION = "32 \u00b7 Dec 22, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -1331,8 +1331,8 @@ function labour(j) {
   const tmp = { secs: secs.map(s => Object.assign({}, s)), logged };
   const auto = list.length ? autoProgress(j, tmp) : { pct: 0, secs: [], stage: null };
   const man = jobProgressManual(j);
-  const progress = !list.length ? null : man.latest !== null ? man.latest : Math.max(auto.pct, man.older || 0);
-  const progressAuto = man.latest === null;
+  const progress = null;
+  const progressAuto = true;
   auto.secs.forEach(x => { const s = secs.find(y => y.i === x.i); if (s) { s.pct = x.pct; s.phase = x.phase; } });
   const forecast = progress && progress >= 10 ? logged / (progress / 100) : null;
   secs.forEach(s => { s.logged = Math.round(s.logged * 10) / 10; });
@@ -1343,22 +1343,19 @@ function labBar(logged, quoted, progress) {
   return `<div class="lbar ${over ? "over" : ""}"><span class="fill" style="width:${lPct}%"></span>${over ? `<span class="qmark" style="left:${qPct}%" title="Quoted"></span>` : ""}${progress !== null && progress !== undefined && !over ? `<span class="pmark" style="left:${Math.min(100, qPct * progress / 100)}%" title="Job progress ${progress}%"></span>` : ""}</div>`;
 }
 function labVerdict(L) {
-  const d = Math.round((L.logged - L.quoted) * 10) / 10;
-  if (L.forecast && L.forecast > L.quoted * 1.05 && L.logged <= L.quoted) return ["warn", `<b>Heads up: on track to be over.</b> ${L.progress}% done with ${L.logged} h logged points to about ${L.forecast} h, against ${L.quoted} h quoted (${Math.round(L.forecast - L.quoted)} h over).`];
-  if (d > 0.05) return ["warn", `<b>Over by ${d} h</b> (${L.logged} h logged vs ${L.quoted} h quoted)${L.forecast && L.forecast > L.logged ? `. At ${L.progress}% done, heading for about ${L.forecast} h` : ""}.`];
-  if (L.progress >= 95 || (L.forecast && L.forecast < L.quoted * 0.95)) return ["ok", `<b>Under by ${Math.round((L.quoted - (L.progress >= 95 ? L.logged : L.forecast)) * 10) / 10} h</b>${L.progress >= 95 ? "" : " (forecast)"} - ${L.logged} h logged of ${L.quoted} h quoted.`];
-  return ["", `<b>On track.</b> ${L.logged} h logged of ${L.quoted} h quoted${L.progress !== null ? `, ${L.progress}% done` : ""}.`];
+  const d = Math.round((L.logged - L.quoted) * 10) / 10, used = L.quoted > 0 ? L.logged / L.quoted : 0;
+  if (d > 0.05) return ["warn", `<b>Over by ${d} h</b> (${L.logged} h logged vs ${L.quoted} h quoted).`];
+  if (used >= 0.8) return ["warn", `<b>Heads up: ${Math.round(used * 100)}% of the quoted hours used</b> - ${L.logged} h of ${L.quoted} h, ${Math.round((L.quoted - L.logged) * 10) / 10} h left.`];
+  return ["ok", `<b>Under by ${Math.round((L.quoted - L.logged) * 10) / 10} h</b> so far - ${L.logged} h logged of ${L.quoted} h quoted.`];
 }
 function labourCard(j, invoice) {
   const L = labour(j); if (!L) return "";
   const [cls, msg] = labVerdict(L), inv = j.invoice;
   return `<section class="card labcard"><h4>Labour: quoted vs logged <span class="chip">Only you see this</span></h4>
-    <div class="lhead"><span>Job progress ${L.progress !== null ? (L.progressAuto ? `<span class="sm muted">estimated${L.stage ? " · at " + esc(L.stage.toLowerCase()) : ""}</span>` : `<span class="sm muted">set by you</span>`) : ""}</span><b>${L.progress !== null ? L.progress + "%" : "-"}</b></div>
-    <div class="lbar prog"><span class="fill" style="width:${L.progress || 0}%"></span></div>
     <div class="lhead"><span>Hours</span><b>${L.logged} / ${L.quoted} h</b></div>${labBar(L.logged, L.quoted, L.progress)}
     <div class="banner ${cls}" style="display:block;margin:8px 0">${msg}</div>
-    ${L.secs.map(s => `<div class="lsec"><div class="lhead sm"><span>${esc(s.name)}${s.pct !== undefined ? ` <span class="muted">· ~${s.pct}% done</span>` : ""}</span><span class="${s.logged > s.quoted + 0.05 ? "neg" : ""}">${s.logged} / ${Math.round(s.quoted * 10) / 10} h</span></div>${labBar(s.logged, s.quoted)}</div>`).join("")}
-    <p class="hint">${L.entries} time entries. Hours are matched to sections from "What you did"${L.unassigned ? `; ${L.unassigned} h that didn't mention a section are spread across sections by their quoted hours` : ""}. Progress is estimated from how far your notes have got through a typical renovation (demo, framing, rough-in, insulation, drywall, tile/floors, paint, fixtures & trim, cleanup), words like "finished" or "started", and hours per section. Move the slider on a time entry to set it yourself.</p>
+    ${L.secs.map(s => `<div class="lsec"><div class="lhead sm"><span>${esc(s.name)}</span><span class="${s.logged > s.quoted + 0.05 ? "neg" : ""}">${s.logged} / ${Math.round(s.quoted * 10) / 10} h</span></div>${labBar(s.logged, s.quoted)}</div>`).join("")}
+    <p class="hint">${L.entries} time entries. Hours are matched to sections from "What you did"${L.unassigned ? `; ${L.unassigned} h that didn't mention a section are spread across sections by their quoted hours` : ""}.</p>
     ${invoice && inv ? labInvoiceOpts(j, L) : ""}
   </section>`;
 }
@@ -1405,11 +1402,10 @@ function hourJobFields(h) {
     const all = state.hours, d = String(hourDate(h) || h.start || today()).slice(0, 10);
     state.hours = all.filter(x => x.id !== h.id && String(hourDate(x) || x.start || "").slice(0, 10) <= d).concat(Object.assign({}, h, { progress: null }));
     try { const L1 = labour(j); est = L1 ? L1.autoPct : null; } finally { state.hours = all; } }
-  const prog = man ? +h.progress : est;
+  const prog = est;
   return `<div class="labbox"><div class="sm muted">Sections worked on ${h.secsSet ? "" : "(picked from what you did - tap to change)"}</div>
     <div class="tparsed">${live.map(i => `<button class="tchip ${on.includes(i) ? "k-shop on" : ""}" data-action="hourSec" data-i="${i}">${on.includes(i) ? "✓ " : ""}${esc(q.secs[i].name)}</button>`).join("")}</div>
-    <div class="lhead"><span>Job progress after today <span class="sm muted">${man ? `set by you · <button class="linkbtn" data-action="progAuto">use estimate${est !== null ? " (" + est + "%)" : ""}</button>` : "estimated from your notes - drag to change"}</span></span><b id="progv">${prog !== null ? prog + "%" : "-"}</b></div>
-    <input type="range" min="0" max="100" step="5" value="${prog ?? 0}" data-bind="draft.progress" aria-label="Job progress percent" class="prange">
+
   </div>`;
 }
 document.addEventListener("click", e => { if (e.target.closest("[data-action=progAuto]") && state.draft) { delete state.draft.progress; render(); } });
@@ -1422,15 +1418,15 @@ document.addEventListener("click", e => {
 });
 function labHeadsUp(jobNo) {
   const j = state.jobs.find(x => x.number === jobNo); if (!j) return "";
-  const L = labour(j); if (!L) return "";
-  if (L.forecast && L.forecast > L.quoted * 1.05) return ` Heads up: ${L.progress}% done with ${L.logged} h logged - on track for about ${L.forecast} h vs ${L.quoted} h quoted.`;
+  const L = labour(j); if (!L || !L.quoted) return "";
   if (L.logged > L.quoted + 0.05) return ` Heads up: ${Math.round((L.logged - L.quoted) * 10) / 10} h over the ${L.quoted} h quoted.`;
+  if (L.logged / L.quoted >= 0.8) return ` Heads up: ${Math.round(L.logged / L.quoted * 100)}% of the ${L.quoted} h quoted is used.`;
   return "";
 }
 function workProgress(no) {
-  const j = state.jobs.find(x => x.number === no), L = j && labour(j); if (!L) return "";
-  const [cls] = labVerdict(L);
-  return `<div class="wprog ${cls === "warn" ? "over" : ""}"><div class="lbar prog sm"><span class="fill" style="width:${L.progress || 0}%"></span></div><span class="sm muted">${L.progress !== null ? L.progress + "% · " : ""}${L.logged}/${L.quoted} h${cls === "warn" ? (L.logged > L.quoted + 0.05 ? " · over" : " · trending over") : ""}</span></div>`;
+  const j = state.jobs.find(x => x.number === no), L = j && labour(j); if (!L || !L.quoted) return "";
+  const over = L.logged > L.quoted + 0.05;
+  return `<div class="sm ${over ? "neg" : "muted"}">${L.logged} / ${L.quoted} h${over ? " · over" : ""}</div>`;
 }
 
 // ---------------- Materials: estimate vs receipts, and invoice wording ----------------
