@@ -788,7 +788,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "37 \u00b7 Dec 23, 2026";
+const APP_VERSION = "39 \u00b7 Dec 23, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -2241,12 +2241,39 @@ async function draftSummary(j, btn) {
 
 
 // ---------------- send to client ----------------
+// When the invoice comes in above the quote, the email says so plainly and lists what was added.
+function amendNote(j) {
+  if (j.direct || !j.invoice) return "";
+  const s = S(), c = invoiceCalc(j, s, RATES()), q = c.q, items = [];
+  if (c.gross <= q.subtotal + 0.5) return "";
+  let ticked = 0;
+  q.secs.forEach((sc, i) => { if (sc.na || !sc.price) return; invLines(j, i).filter(x => isExtra(j, i, x)).forEach(x => { items.push(stripBullet(x).replace(/[.;]+$/, "")); ticked++; }); });
+  (j.invoice.changes || []).forEach(ch => {
+    if (!N(ch.amount)) return;
+    if (ch.auto === "mat") items.push("Additional materials - actual material costs came in above the original estimate (" + money(ch.amount) + ")");
+    else items.push(String(ch.desc || "Change order").replace(/[.;]+$/, "") + " (" + money(ch.amount) + ")");
+  });
+  const adj = j.invoice.labAdj || [], up = q.secs.map((sc, i) => ({ n: invSecText(j, i).name, a: +adj[i] || 0 })).filter(x => x.a > 0.5);
+  if (up.length) items.push("Additional labour - " + up.map(x => x.n).join(", ") + " required more time than originally estimated (" + money(up.reduce((a, x) => a + x.a, 0)) + ")");
+  if (!items.length) return "";
+  const diff = r2(c.total - q.total);
+  const lead = diff > 0.005
+    ? `Please note the invoice total of ${money(c.total)} is ${money(diff)} more than the original quote of ${money(q.total)}. The amended price includes the following, which were not part of the original quote:`
+    : `Please note the following work was added that was not part of the original quote:`;
+  return `\n\n${lead}\n${items.map(x => "- " + x).join("\n")}${ticked ? "\n\nThese items are marked with an asterisk (*) on the invoice." : ""}`;
+}
+function discNote(j) {
+  if (!j.invoice) return "";
+  const c = invoiceCalc(j, S(), RATES()); if (!c.discount) return "";
+  const d = c.disc, name = String(d.label || "").trim();
+  return `\n\n${name ? "A " + name + " discount" : "A discount"} of ${money(c.discount)}${d.type === "amt" ? "" : " (" + (+d.value) + "% off labour)"} has been applied${d.type === "amt" ? " to labour" : ""}, and is shown on the invoice.`;
+}
 function clientMessage(j, kind) {
   const s = S(), first = (j.client.name || "").split(/\s|&/)[0] || "there";
   if (kind === "invoice") {
     const c = invoiceCalc(j, s, RATES()), due = j.invoice.date ? fmtDate(addDays(j.invoice.date, s.payTerms)) : "";
     return { subject: `Invoice ${j.invoice.number || j.number} - ${j.project || "your project"} - ${s.bizName}`,
-      body: `Hi ${first},\n\nThank you for choosing ${s.bizName}. Attached is invoice ${j.invoice.number || j.number} for ${j.project || "the work completed"}.\n\nBalance due: ${money(c.balance)}${due ? " by " + due : ""}.\n${s.etransfer ? "Payment by e-Transfer to " + s.etransfer + ", or c" : "C"}heques payable to ${s.payableTo}.\n\nPlease let me know if you have any questions.\n\nThanks,\n${s.shareholders[0] || ""}\n${s.bizName}\n${s.phone}` };
+      body: `Hi ${first},\n\nThank you for choosing ${s.bizName}. Attached is invoice ${j.invoice.number || j.number} for ${j.project || "the work completed"}.${amendNote(j)}${discNote(j)}\n\nBalance due: ${money(c.balance)}${due ? " by " + due : ""}.\n${s.etransfer ? "Payment by e-Transfer to " + s.etransfer + ", or c" : "C"}heques payable to ${s.payableTo}.\n\nPlease let me know if you have any questions.\n\nThanks,\n${s.shareholders[0] || ""}\n${s.bizName}\n${s.phone}` };
   }
   const c = jobCalc(j, s, RATES()), valid = j.quoteDate ? fmtDate(addDays(j.quoteDate, s.validDays)) : "";
   return { subject: `Quote ${j.number} - ${j.project || "your project"} - ${s.bizName}`,
