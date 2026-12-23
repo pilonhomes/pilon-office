@@ -241,6 +241,7 @@ nav.nav a.on { color: var(--accent); }
 .tchip.on { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 .prange { width: 100%; accent-color: var(--accent); }
 .wprog { display: flex; align-items: center; gap: 8px; margin-top: 4px; } .wprog .lbar { flex: 1; max-width: 140px; } .wprog.over .sm { color: var(--bad); }
+.xhint { color: var(--accent); }
 .invsec { border-bottom: 1px dashed var(--line); padding: 6px 0 8px; } .invsec .amt { align-self: flex-end; padding-bottom: 10px; font-weight: 700; white-space: nowrap; }
 .matcmp h4 .chip { margin-left: 6px; vertical-align: 1px; text-transform: none; letter-spacing: 0; font-weight: 600; }
 .todoh { padding: 8px 0 4px; border-top: 1px solid var(--line); } .todoh:first-of-type { border-top: 0; } .todoh > a { text-decoration: none; }
@@ -786,7 +787,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "33 \u00b7 Dec 22, 2026";
+const APP_VERSION = "34 \u00b7 Dec 22, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -1397,6 +1398,17 @@ document.addEventListener("change", async e => {
   const id = (route().match(/^job-([^-]+)/) || [])[1], j = id && jobById(id); if (!j || !j.invoice) return;
   j.invoice.labMode = m; syncLabour(j); await saveDoc("jobs/" + j.id, j); render();
 });
+// Extra / unforeseen work: lines added to a section's invoice wording that weren't in the quote,
+// in a section whose price went up. They're marked * and bold on the invoice.
+const xNorm = t => String(t || "").toLowerCase().replace(/^[\s\-*\u2022\u00b7]+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+function invSecSplit(j, i, sc) {
+  const t = invSecText(j, i), lines = String(t.desc || "").split("\n").map(x => x.replace(/\s+$/, "")).filter(x => x.trim());
+  const qset = new Set(String(j.sections[i].desc || "").split("\n").map(xNorm).filter(Boolean));
+  const up = sc ? invSecPrice(j, sc, i) > sc.price + 0.005 : false;
+  const added = lines.filter(x => xNorm(x) && !qset.has(xNorm(x)));
+  return { base: up ? lines.filter(x => !added.includes(x)) : lines, extra: up ? added : [], added, up };
+}
+const XNOTE = "* Additional or unforeseen work, not in the original quote.";
 function invSecPrice(j, sc, i) { return r2(sc.price + (+((j.invoice && j.invoice.labAdj) || [])[i] || 0)); }
 // ---- on the time entry: sections + progress ----
 function hourJobFields(h) {
@@ -1491,9 +1503,10 @@ function invWorkCard(j, c) {
   const secs = c.q.secs.map((s, i) => Object.assign({ i }, s)).filter(s => !s.na && s.price);
   const edited = j.invoice.secText && Object.keys(j.invoice.secText).length;
   return `<section class="card form"><div class="bar"><h4>Work completed (as it reads on the invoice)</h4>${edited ? `<button class="btn sm ghost" data-action="secTextReset">Reset to quote wording</button>` : ""}</div>
-    <p class="hint">Filled in from the quote. Edit it to describe what was actually done - the quote itself doesn't change.</p>
+    <p class="hint">Filled in from the quote. Edit it to describe what was actually done - the quote itself doesn't change. Lines you add that weren't quoted, in a section whose price went up, show in <b>bold with *</b> on the invoice so the client sees the extra work. Put each item on its own line.</p>
     ${secs.map(s => { const t = invSecText(j, s.i); return `<div class="invsec"><div class="lrow">${field("Section", "job.invoice.secText." + s.i + ".name", t.name, { cls: "grow" })}<div class="amt">${money(invSecPrice(j, s, s.i))}${(j.invoice.labAdj || [])[s.i] ? `<div class="sm muted">quoted ${money(s.price)}</div>` : ""}</div></div>
-      ${field("Description", "job.invoice.secText." + s.i + ".desc", t.desc, { type: "textarea", rows: Math.min(6, Math.max(2, t.desc.split("\n").length + 1)) })}</div>`; }).join("")}
+      ${field("Description", "job.invoice.secText." + s.i + ".desc", t.desc, { type: "textarea", rows: Math.min(6, Math.max(2, t.desc.split("\n").length + 1)) })}
+      ${(() => { const sp = invSecSplit(j, s.i, s); return sp.extra.length ? `<p class="hint xhint">Marked as extra work for the client (<b>* bold</b>): ${sp.extra.map(x => esc(x.replace(/^[\s\-*\u2022]+/, ""))).join("; ")}</p>` : sp.added.length ? `<p class="hint">New lines aren't marked as extra because this section's price didn't go up.</p>` : ""; })()}</div>`; }).join("")}
     ${trow("Work subtotal", c.quoted, true)}
   </section>`;
 }
@@ -1862,7 +1875,7 @@ function onInput(e, isChange) {
     if (path === "type" && isChange) applyType(j, val);
     if (/^lines\.\d+\.item$/.test(path) && isChange) { const li = +path.split(".")[1]; const rt = RATES().find(r => r.name === val); if (rt) { j.lines[li].desc = rt.desc; } }
     saveJob(j);
-    if (isChange && (el.tagName === "SELECT" || el.type === "checkbox" || el.type === "number" || el.type === "date" || path === "project")) setTimeout(render, 0);
+    if (isChange && (el.tagName === "SELECT" || el.type === "checkbox" || el.type === "number" || el.type === "date" || path === "project" || /^invoice\.secText\.\d+\.desc$/.test(path))) setTimeout(render, 0);
   }
 }
 function applyType(j, t) {
@@ -2185,7 +2198,11 @@ function previewDoc(j, kind) {
   const s = S(), qc = jobCalc(j, s, RATES()), ic = kind === "invoice" ? invoiceCalc(j, s, RATES()) : null;
   if (kind === "invoice" && (syncMatLine(j) | syncLabour(j))) saveDoc("jobs/" + j.id, j);
   const tx = i => kind === "invoice" ? invSecText(j, i) : { name: j.sections[i].name, desc: j.sections[i].desc || "" };
-  const rows = kind === "invoice" && j.direct ? "" : qc.secs.map((sc, i) => sc.na || !sc.price ? "" : `<tr><td><b>${esc(tx(i).name)}</b></td><td class="pre">${esc(tx(i).desc)}</td><td>${money(kind === "invoice" ? invSecPrice(j, sc, i) : sc.price)}</td></tr>`).join("");
+  let anyX = false;
+  const rows = kind === "invoice" && j.direct ? "" : qc.secs.map((sc, i) => { if (sc.na || !sc.price) return "";
+    const sp = kind === "invoice" ? invSecSplit(j, i, sc) : null; if (sp && sp.extra.length) anyX = true;
+    const desc = sp ? esc(sp.base.join("\n")) + (sp.extra.length ? (sp.base.length ? "\n" : "") + sp.extra.map(x => `<b>* ${esc(x.replace(/^[\s\-*\u2022]+/, ""))}</b>`).join("\n") : "") : esc(tx(i).desc);
+    return `<tr><td><b>${esc(tx(i).name)}</b></td><td class="pre">${desc}</td><td>${money(kind === "invoice" ? invSecPrice(j, sc, i) : sc.price)}</td></tr>`; }).join("") + (anyX ? `<tr><td colspan="3" class="sm"><i>${XNOTE}</i></td></tr>` : "");
   const tot = kind === "invoice"
     ? discTotalsRows(ic) + trow("Subtotal", ic.subtotal) + (ic.gst ? trow("GST", ic.gst) : "") + (ic.pst ? trow("PST", ic.pst) : "") + trow("Total", ic.total, true) + trow("Paid", -ic.paid) + trow("Balance due", ic.balance, true)
     : trow("Subtotal", qc.subtotal) + (qc.gst ? trow("GST", qc.gst) : "") + (qc.pst ? trow("PST", qc.pst) : "") + trow("Total", qc.total, true);
@@ -2660,12 +2677,20 @@ function buildPdf(j, kind) {
   y += 62;
   if (kind === "quote" && j.summary) { doc.setFont("helvetica", "bold"); doc.setFontSize(7.5); doc.setTextColor(...grey); doc.text("PROJECT SUMMARY", M, y); doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(...ink); const t = doc.splitTextToSize(j.summary, W - 2 * M); doc.text(t, M, y + 13); y += 18 + t.length * 12; }
   const txt = i => kind === "invoice" ? invSecText(j, i) : { name: j.sections[i].name, desc: j.sections[i].desc || "" };
-  const body = j.direct ? [] : qc.secs.map((sc, i) => sc.na || !sc.price ? null : [txt(i).name, String(txt(i).desc || "").trim(), money(kind === "invoice" ? invSecPrice(j, sc, i) : sc.price)]).filter(Boolean);
+  const body = [], xRows = new Set();
+  if (!j.direct) qc.secs.forEach((sc, i) => { if (sc.na || !sc.price) return;
+    if (kind !== "invoice") { body.push([txt(i).name, String(txt(i).desc || "").trim(), money(sc.price)]); return; }
+    const sp = invSecSplit(j, i, sc);
+    body.push([txt(i).name, sp.base.join("\n").trim(), money(invSecPrice(j, sc, i))]);
+    if (sp.extra.length) { xRows.add(body.length); body.push(["", sp.extra.map(x => "* " + x.replace(/^[\s\-*\u2022]+/, "")).join("\n"), ""]); }
+  });
   if (body.length || kind === "quote") doc.autoTable({ startY: y + 4, head: [["SECTION", kind === "invoice" ? "WORK COMPLETED" : "DESCRIPTION OF WORK", "PRICE"]], body, theme: "plain", margin: { left: M, right: M },
     headStyles: { fillColor: ink, textColor: 255, fontSize: 8, fontStyle: "bold" }, bodyStyles: { fontSize: 9, textColor: ink, cellPadding: { top: 6, bottom: 6, left: 6, right: 6 } },
     columnStyles: { 0: { cellWidth: 130, fontStyle: "bold" }, 2: { cellWidth: 80, halign: "right", fontStyle: "bold" } },
-    didDrawCell: d => { if (d.section === "body") { doc.setDrawColor(217); doc.setLineWidth(0.5); doc.line(d.cell.x, d.cell.y + d.cell.height, d.cell.x + d.cell.width, d.cell.y + d.cell.height); } } });
+    didParseCell: d => { if (d.section === "body" && xRows.has(d.row.index)) { d.cell.styles.fontStyle = "bold"; d.cell.styles.cellPadding = { top: 0, bottom: 6, left: 6, right: 6 }; } else if (d.section === "body" && xRows.has(d.row.index + 1)) d.cell.styles.cellPadding = { top: 6, bottom: 2, left: 6, right: 6 }; },
+    didDrawCell: d => { if (d.section === "body" && !xRows.has(d.row.index + 1)) { doc.setDrawColor(217); doc.setLineWidth(0.5); doc.line(d.cell.x, d.cell.y + d.cell.height, d.cell.x + d.cell.width, d.cell.y + d.cell.height); } } });
   y = (body.length || kind === "quote") ? doc.lastAutoTable.finalY + 10 : y + 4;
+  if (xRows.size) { doc.setFont("helvetica", "italic"); doc.setFontSize(8); doc.setTextColor(110); doc.text(XNOTE, M, y + 2); y += 14; }
   if (kind === "invoice" && (j.invoice.changes || []).some(c => c.desc || c.amount)) {
     const dir = !body.length;
     doc.autoTable({ startY: y, head: [[dir ? "DESCRIPTION" : "CHANGE ORDERS & ADJUSTMENTS", "", "AMOUNT"]], body: j.invoice.changes.filter(c => c.desc || c.amount).map(c => [c.desc || "", "", money(c.amount)]), theme: "plain", margin: { left: M, right: M },
