@@ -241,7 +241,8 @@ nav.nav a.on { color: var(--accent); }
 .tchip.on { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 .prange { width: 100%; accent-color: var(--accent); }
 .wprog { display: flex; align-items: center; gap: 8px; margin-top: 4px; } .wprog .lbar { flex: 1; max-width: 140px; } .wprog.over .sm { color: var(--bad); }
-.xhint { color: var(--accent); }
+.xlist { margin: 4px 0 2px; } .xline { font-size: 14px; align-items: flex-start; margin: 4px 0; } .xline .xon { font-weight: 700; }
+.xnew { font-size: 11px; color: var(--muted); border: 1px dashed var(--line); border-radius: 6px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
 .invsec { border-bottom: 1px dashed var(--line); padding: 6px 0 8px; } .invsec .amt { align-self: flex-end; padding-bottom: 10px; font-weight: 700; white-space: nowrap; }
 .matcmp h4 .chip { margin-left: 6px; vertical-align: 1px; text-transform: none; letter-spacing: 0; font-weight: 600; }
 .todoh { padding: 8px 0 4px; border-top: 1px solid var(--line); } .todoh:first-of-type { border-top: 0; } .todoh > a { text-decoration: none; }
@@ -787,7 +788,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "34 \u00b7 Dec 22, 2026";
+const APP_VERSION = "36 \u00b7 Dec 23, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -1398,17 +1399,6 @@ document.addEventListener("change", async e => {
   const id = (route().match(/^job-([^-]+)/) || [])[1], j = id && jobById(id); if (!j || !j.invoice) return;
   j.invoice.labMode = m; syncLabour(j); await saveDoc("jobs/" + j.id, j); render();
 });
-// Extra / unforeseen work: lines added to a section's invoice wording that weren't in the quote,
-// in a section whose price went up. They're marked * and bold on the invoice.
-const xNorm = t => String(t || "").toLowerCase().replace(/^[\s\-*\u2022\u00b7]+/, "").replace(/[^a-z0-9]+/g, " ").trim();
-function invSecSplit(j, i, sc) {
-  const t = invSecText(j, i), lines = String(t.desc || "").split("\n").map(x => x.replace(/\s+$/, "")).filter(x => x.trim());
-  const qset = new Set(String(j.sections[i].desc || "").split("\n").map(xNorm).filter(Boolean));
-  const up = sc ? invSecPrice(j, sc, i) > sc.price + 0.005 : false;
-  const added = lines.filter(x => xNorm(x) && !qset.has(xNorm(x)));
-  return { base: up ? lines.filter(x => !added.includes(x)) : lines, extra: up ? added : [], added, up };
-}
-const XNOTE = "* Additional or unforeseen work, not in the original quote.";
 function invSecPrice(j, sc, i) { return r2(sc.price + (+((j.invoice && j.invoice.labAdj) || [])[i] || 0)); }
 // ---- on the time entry: sections + progress ----
 function hourJobFields(h) {
@@ -1495,18 +1485,112 @@ document.addEventListener("change", async e => {
   syncMatLine(j); await saveDoc("jobs/" + j.id, j); render();
 });
 // Invoice wording per quoted section: starts as the quote's text, editable without changing the quote
+// Quote wording -> invoice wording: past tense, no "so that / for a clean finish" filler
+const PAST_IRR = { build: "built", rebuild: "rebuilt", lay: "laid", relay: "relaid", set: "set", reset: "reset", cut: "cut", run: "ran", rerun: "reran", hang: "hung", rehang: "rehung", make: "made", put: "put", spread: "spread", sweep: "swept", tear: "tore", dig: "dug", fit: "fitted", refit: "refitted", lead: "led", hold: "held", feed: "fed", sell: "sold", bring: "brought", take: "took", get: "got", give: "gave", do: "did", redo: "redid", leave: "left", buy: "bought", split: "split", shut: "shut", bend: "bent", grind: "ground", wind: "wound", demo: "demoed", "saw-cut": "saw-cut", saw: "saw", "top": "topped", tie: "tied", bury: "buried", "skim-coat": "skim-coated", level: "levelled", relevel: "relevelled", label: "labelled", travel: "travelled", tunnel: "tunnelled", "re-install": "re-installed", "rough-in": "roughed-in", "re-tile": "re-tiled", "re-grout": "re-grouted", "re-caulk": "re-caulked", "re-paint": "re-painted" };
+const PAST_VERBS = "saw-cut reflash locate top feather tie bury saw skim-coat flush pour repour waterproof install reinstall supply provide remove demolish dispose haul repair replace patch prime paint repaint caulk recaulk tape mud sand finish refinish frame insulate seal reseal tile retile grout regrout level connect disconnect reconnect cap mount anchor secure fasten attach adjust align clean prep prepare protect cover mask apply coat stain trim fill skim texture strip scrape wash pressure-wash inspect test check verify measure order deliver assemble square shim plumb wire rewire upgrade update add extend close open vent flash shingle sheathe sheath side wrap pour form grade compact excavate backfill drill bore notch swap move relocate reroute modify convert resurface construct erect furnish return remount reattach rehang replumb glue nail screw staple bolt weld solder sweat crimp terminate route mark layout lay hang set cut run build rebuild put fit make spread sweep tear dig refit demo rough-in re-install re-tile re-grout re-caulk re-paint haul pick pack load unload stack store stock sort estimate design plan coordinate schedule supervise frame block fur strap brace support reinforce sister jack lift lower raise remove demolish gut".split(" ");
+const VERBSET = new Set(PAST_VERBS);
+const AMBIG = new Set("cover seal finish trim tape level cap plumb wire vent flash side form grade plan frame block mark sand mud coat stain fill texture strip wrap flush order check test square set run cut fit lay hang put mount support brace jack lift close open move sort stack store stock route spread sweep board".split(" "));
+const DET = /^(the|a|an|new|existing|all|any|old|it|them|up|out|down|off|in|over|back|away|both|each|two|one|three|any|remaining)$/i;
+function pastOf(w) {
+  const sl = w.split("/"); if (sl.length > 1 && sl.every(x => pastOf1(x))) return sl.map(pastOf1).join("/");
+  return pastOf1(w);
+}
+function pastOf1(w) {
+  const rm = w.match(/^(re-)(.+)$/i); if (rm && pastOf1(rm[2])) return rm[1] + pastOf1(rm[2]).toLowerCase();
+  const lw = w.toLowerCase();
+  if (PAST_IRR[lw]) return matchCase(w, PAST_IRR[lw]);
+  if (!VERBSET.has(lw)) return null;
+  let p;
+  if (/e$/.test(lw)) p = lw + "d";
+  else if (/[^aeiou]y$/.test(lw)) p = lw.slice(0, -1) + "ied";
+  else if (/^[^aeiou]*[aeiou][^aeiouwxy]$/.test(lw) && lw.length <= 4) p = lw + lw.slice(-1) + "ed"; // cap->capped, plug->plugged, strip
+  else if (/(trip|plug|ship|stop|scrap|wrap|chip|clip|snip|plan|skim|trim|shim|seal)$/.test(lw) && /(trip|plug|ship|stop|scrap|wrap|chip|clip|snip|plan|skim|trim|shim)$/.test(lw)) p = lw + lw.slice(-1) + "ed";
+  else p = lw + "ed";
+  return matchCase(w, p);
+}
+const matchCase = (src, w) => src[0] === src[0].toUpperCase() ? w[0].toUpperCase() + w.slice(1) : w;
+const FLUFF = [
+  /,?\s+(so that|so)\s+(the\s+|all\s+|it\s+|they\s+|surfaces?\s+|everything\s+)?[a-z].*$/i,
+  /,?\s+(to ensure|ensuring|to provide|providing|to give|giving|to achieve|achieving|to create|creating|resulting in|leaving (a|an|the|it|them|everything|surfaces?)|in order to|for a (clean|seamless|smooth|professional|finished|uniform|polished|tidy|neat|quality|long-lasting|durable|watertight|tight|proper|great|nice|beautiful|consistent)\b)\b.*$/i,
+  /,?\s+for (a|an|the)\s+([\w-]+[\s,]+){0,4}(finish|look|appearance|result|transition|final product|fit and finish)\b.*$/i,
+  /,?\s+(ready for (paint|use|finishing))\b.*$/i
+];
+function pastClause(line) {
+  const m = String(line).match(/^(\s*[-*\u2022\u00b7]?\s*)(.*)$/), lead = m[1], body0 = m[2];
+  if (!body0.trim()) return line;
+  if (/\b(installation|replacement|removal|repairs?|upgrades?|allowance|included|includes|n\/a)\.?\s*$/i.test(body0) && !/^\s*(supply|install|remove|repair|replace)\b/i.test(body0)) return lead + body0.replace(/[.;:,]+$/, "");
+  let body = body0.replace(/^saw cut\b/i, m => m[0] === "S" ? "Saw-cut" : "saw-cut").replace(/\bskim coat\b/i, m => m[0] === "S" ? "Skim-coat" : "skim-coat").replace(/^rough in\b/i, m => m[0] === "R" ? "Rough-in" : "rough-in");
+  FLUFF.forEach(re => { body = body.replace(re, ""); });
+  body = body.replace(/\s+[,;:]?\s*$/, "").replace(/[.;:,]+$/, "");
+  // verbs at the start, and after "," / "and" / "then" / "&" in a run of verbs
+  const toks = body.split(/(\s+)/); let expectVerb = true, changed = false;
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k]; if (/^\s+$/.test(t) || !t) continue;
+    const word = t.replace(/[,;]$/, ""), punct = t.slice(word.length), base = word.toLowerCase();
+    if (expectVerb) {
+      if (/^(and|&|then|or|\/)$/i.test(base)) continue;
+      if (/ed$/i.test(base) && !VERBSET.has(base)) { expectVerb = !!punct; continue; } // already past tense
+      const p = pastOf(word);
+      if (p) { toks[k] = p + punct; changed = true; expectVerb = !!punct; continue; }
+      if (k === 0 || !changed) break; else { expectVerb = false; }
+    } else if (/^(and|&|then|or|\/)$/i.test(base)) {
+      // "tape and finish" -> look ahead; a noun-or-verb word ("cover plate") only counts if what follows looks like an object
+      let n = k + 1; while (n < toks.length && /^\s+$/.test(toks[n])) n++;
+      const nx = toks[n] && toks[n].replace(/[,;]$/, "");
+      let n2 = n + 1; while (n2 < toks.length && /^\s+$/.test(toks[n2])) n2++;
+      const nx2 = toks[n2] && toks[n2].replace(/[,;]$/, "");
+      const prevVerb = (() => { let p = k - 1; while (p >= 0 && /^\s+$/.test(toks[p])) p--; return p >= 0 && /ed$|^(built|laid|set|cut|ran|hung|made|put|tore|dug|fitted|swept|spread)$/i.test(toks[p].replace(/[,;]$/, "")); })();
+      if (nx && pastOf(nx) && !/^(the|a|an|new|all)$/i.test(nx) && (!AMBIG.has(nx.toLowerCase()) || prevVerb || !nx2 || DET.test(nx2))) expectVerb = true;
+    } else if (punct === ",") {
+      let n = k + 1; while (n < toks.length && /^\s+$/.test(toks[n])) n++;
+      const nx = toks[n] && toks[n].replace(/[,;]$/, "");
+      if (nx && AMBIG.has(nx.toLowerCase())) { /* "drain, vent and ..." - a list of things, not verbs */ }
+      else if (nx && (pastOf(nx) || /^(and|&)$/i.test(nx))) { let m2 = n; if (/^(and|&)$/i.test(nx)) { m2 = n + 1; while (m2 < toks.length && /^\s+$/.test(toks[m2])) m2++; } if (toks[m2] && pastOf(toks[m2].replace(/[,;]$/, ""))) expectVerb = true; }
+    }
+  }
+  body = toks.join("");
+  return lead + body;
+}
+function pastLine(line) {
+  const m = String(line).match(/^(\s*[-*\u2022\u00b7]?\s*)(.*)$/);
+  if (!/;/.test(m[2])) return pastClause(line);
+  return m[1] + m[2].split(/;\s*/).map(c => pastClause(c)).join("; ");
+}
+function pastText(t) { return String(t || "").split("\n").map(pastLine).join("\n"); }
+
+
+// Extra work you tick on the invoice wording shows in bold with * for the client. Nothing is marked unless you tick it.
+const xNorm = t => String(t || "").toLowerCase().replace(/^[\s\-*\u2022\u00b7]+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+function invLines(j, i) { return String(invSecText(j, i).desc || "").split("\n").filter(x => x.trim()); }
+function isExtra(j, i, line) { return ((j.invoice.secExtra || {})[i] || []).includes(xNorm(line)); }
+function maybeNew(j, i, line) { // faint hint only: shares little with any quoted line (ignores tense and filler)
+  const w = labWords(line); if (!w.length) return false;
+  const q = String(j.sections[i].desc || "").split("\n").map(labWords).filter(x => x.length);
+  if (!q.length) return true;
+  return !q.some(qw => w.filter(x => qw.includes(x)).length >= Math.max(1, Math.ceil(w.length * 0.5)));
+}
+const XNOTE = "* Additional or unforeseen work, not in the original quote.";
+const stripBullet = x => x.replace(/^[\s\-*\u2022\u00b7]+/, "");
 function invSecText(j, i) {
   const t = (j.invoice && j.invoice.secText || {})[i] || {};
-  return { name: t.name ?? j.sections[i].name, desc: t.desc ?? (j.sections[i].desc || "") };
+  return { name: t.name ?? j.sections[i].name, desc: t.desc ?? pastText(j.sections[i].desc || "") };
 }
+document.addEventListener("change", async e => {
+  const t = e.target; if (!t.dataset || t.dataset.xsec === undefined) return;
+  const id = (route().match(/^job-([^-]+)/) || [])[1], j = id && jobById(id); if (!j || !j.invoice) return;
+  const X = j.invoice.secExtra || (j.invoice.secExtra = {}), i = t.dataset.xsec, k = t.dataset.xline;
+  X[i] = (X[i] || []).filter(x => x !== k).concat(t.checked ? [k] : []);
+  if (!X[i].length) delete X[i]; if (!Object.keys(X).length) delete j.invoice.secExtra;
+  await saveDoc("jobs/" + j.id, j); render();
+});
 function invWorkCard(j, c) {
   const secs = c.q.secs.map((s, i) => Object.assign({ i }, s)).filter(s => !s.na && s.price);
   const edited = j.invoice.secText && Object.keys(j.invoice.secText).length;
-  return `<section class="card form"><div class="bar"><h4>Work completed (as it reads on the invoice)</h4>${edited ? `<button class="btn sm ghost" data-action="secTextReset">Reset to quote wording</button>` : ""}</div>
-    <p class="hint">Filled in from the quote. Edit it to describe what was actually done - the quote itself doesn't change. Lines you add that weren't quoted, in a section whose price went up, show in <b>bold with *</b> on the invoice so the client sees the extra work. Put each item on its own line.</p>
+  return `<section class="card form"><div class="bar"><h4>Work completed (as it reads on the invoice)</h4>${edited ? `<button class="btn sm ghost" data-action="secTextReset">Reset wording</button>` : ""}</div>
+    <p class="hint">Filled in from the quote as a plain past-tense list of the work done. Edit it however you like - the quote itself doesn't change. Put each item on its own line.</p>
     ${secs.map(s => { const t = invSecText(j, s.i); return `<div class="invsec"><div class="lrow">${field("Section", "job.invoice.secText." + s.i + ".name", t.name, { cls: "grow" })}<div class="amt">${money(invSecPrice(j, s, s.i))}${(j.invoice.labAdj || [])[s.i] ? `<div class="sm muted">quoted ${money(s.price)}</div>` : ""}</div></div>
-      ${field("Description", "job.invoice.secText." + s.i + ".desc", t.desc, { type: "textarea", rows: Math.min(6, Math.max(2, t.desc.split("\n").length + 1)) })}
-      ${(() => { const sp = invSecSplit(j, s.i, s); return sp.extra.length ? `<p class="hint xhint">Marked as extra work for the client (<b>* bold</b>): ${sp.extra.map(x => esc(x.replace(/^[\s\-*\u2022]+/, ""))).join("; ")}</p>` : sp.added.length ? `<p class="hint">New lines aren't marked as extra because this section's price didn't go up.</p>` : ""; })()}</div>`; }).join("")}
+      ${field("Description", "job.invoice.secText." + s.i + ".desc", t.desc, { type: "textarea", rows: Math.min(12, Math.max(2, t.desc.split("\n").reduce((a, x) => a + Math.max(1, Math.ceil(x.length / 34)), 0) + 1)) })}
+      ${invLines(j, s.i).length ? `<div class="xlist"><div class="sm muted">Tick anything that was extra or unforeseen work - it shows in <b>bold with *</b> for the client:</div>${invLines(j, s.i).map(x => `<label class="check xline"><input type="checkbox" data-xsec="${s.i}" data-xline="${esc(xNorm(x))}" ${isExtra(j, s.i, x) ? "checked" : ""}> <span class="${isExtra(j, s.i, x) ? "xon" : ""}">${esc(stripBullet(x))}</span>${!isExtra(j, s.i, x) && maybeNew(j, s.i, x) ? ` <span class="xnew">new?</span>` : ""}</label>`).join("")}</div>` : ""}</div>`; }).join("")}
     ${trow("Work subtotal", c.quoted, true)}
   </section>`;
 }
@@ -1514,7 +1598,7 @@ document.addEventListener("click", async e => {
   const a = e.target.closest("[data-action]"); if (!a || a.dataset.action !== "secTextReset") return;
   const id = (route().match(/^job-([^-]+)/) || [])[1], j = id && jobById(id); if (!j || !j.invoice) return;
   if (a.dataset.confirm !== "1") { a.dataset.confirm = "1"; a.textContent = "Tap again to reset"; return; }
-  delete j.invoice.secText; await saveDoc("jobs/" + j.id, j); render();
+  delete j.invoice.secText; delete j.invoice.secExtra; await saveDoc("jobs/" + j.id, j); render();
 });
 
 function vJobInvoice(j) {
@@ -2200,8 +2284,9 @@ function previewDoc(j, kind) {
   const tx = i => kind === "invoice" ? invSecText(j, i) : { name: j.sections[i].name, desc: j.sections[i].desc || "" };
   let anyX = false;
   const rows = kind === "invoice" && j.direct ? "" : qc.secs.map((sc, i) => { if (sc.na || !sc.price) return "";
-    const sp = kind === "invoice" ? invSecSplit(j, i, sc) : null; if (sp && sp.extra.length) anyX = true;
-    const desc = sp ? esc(sp.base.join("\n")) + (sp.extra.length ? (sp.base.length ? "\n" : "") + sp.extra.map(x => `<b>* ${esc(x.replace(/^[\s\-*\u2022]+/, ""))}</b>`).join("\n") : "") : esc(tx(i).desc);
+    let desc = esc(tx(i).desc);
+    if (kind === "invoice") { const L = invLines(j, i), base = L.filter(x => !isExtra(j, i, x)), ex = L.filter(x => isExtra(j, i, x)); if (ex.length) anyX = true;
+      desc = esc(base.join("\n")) + (ex.length ? (base.length ? "\n" : "") + ex.map(x => `<b>* ${esc(stripBullet(x))}</b>`).join("\n") : ""); }
     return `<tr><td><b>${esc(tx(i).name)}</b></td><td class="pre">${desc}</td><td>${money(kind === "invoice" ? invSecPrice(j, sc, i) : sc.price)}</td></tr>`; }).join("") + (anyX ? `<tr><td colspan="3" class="sm"><i>${XNOTE}</i></td></tr>` : "");
   const tot = kind === "invoice"
     ? discTotalsRows(ic) + trow("Subtotal", ic.subtotal) + (ic.gst ? trow("GST", ic.gst) : "") + (ic.pst ? trow("PST", ic.pst) : "") + trow("Total", ic.total, true) + trow("Paid", -ic.paid) + trow("Balance due", ic.balance, true)
@@ -2680,9 +2765,9 @@ function buildPdf(j, kind) {
   const body = [], xRows = new Set();
   if (!j.direct) qc.secs.forEach((sc, i) => { if (sc.na || !sc.price) return;
     if (kind !== "invoice") { body.push([txt(i).name, String(txt(i).desc || "").trim(), money(sc.price)]); return; }
-    const sp = invSecSplit(j, i, sc);
-    body.push([txt(i).name, sp.base.join("\n").trim(), money(invSecPrice(j, sc, i))]);
-    if (sp.extra.length) { xRows.add(body.length); body.push(["", sp.extra.map(x => "* " + x.replace(/^[\s\-*\u2022]+/, "")).join("\n"), ""]); }
+    const L = invLines(j, i), base = L.filter(x => !isExtra(j, i, x)), ex = L.filter(x => isExtra(j, i, x));
+    body.push([txt(i).name, base.join("\n").trim(), money(invSecPrice(j, sc, i))]);
+    if (ex.length) { xRows.add(body.length); body.push(["", ex.map(x => "* " + stripBullet(x)).join("\n"), ""]); }
   });
   if (body.length || kind === "quote") doc.autoTable({ startY: y + 4, head: [["SECTION", kind === "invoice" ? "WORK COMPLETED" : "DESCRIPTION OF WORK", "PRICE"]], body, theme: "plain", margin: { left: M, right: M },
     headStyles: { fillColor: ink, textColor: 255, fontSize: 8, fontStyle: "bold" }, bodyStyles: { fontSize: 9, textColor: ink, cellPadding: { top: 6, bottom: 6, left: 6, right: 6 } },
