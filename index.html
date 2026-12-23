@@ -788,7 +788,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "36 \u00b7 Dec 23, 2026";
+const APP_VERSION = "37 \u00b7 Dec 23, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -1569,7 +1569,7 @@ function maybeNew(j, i, line) { // faint hint only: shares little with any quote
   if (!q.length) return true;
   return !q.some(qw => w.filter(x => qw.includes(x)).length >= Math.max(1, Math.ceil(w.length * 0.5)));
 }
-const XNOTE = "* Additional or unforeseen work, not in the original quote.";
+const XNOTE = "* Work not included in the original quote.";
 const stripBullet = x => x.replace(/^[\s\-*\u2022\u00b7]+/, "");
 function invSecText(j, i) {
   const t = (j.invoice && j.invoice.secText || {})[i] || {};
@@ -1590,7 +1590,7 @@ function invWorkCard(j, c) {
     <p class="hint">Filled in from the quote as a plain past-tense list of the work done. Edit it however you like - the quote itself doesn't change. Put each item on its own line.</p>
     ${secs.map(s => { const t = invSecText(j, s.i); return `<div class="invsec"><div class="lrow">${field("Section", "job.invoice.secText." + s.i + ".name", t.name, { cls: "grow" })}<div class="amt">${money(invSecPrice(j, s, s.i))}${(j.invoice.labAdj || [])[s.i] ? `<div class="sm muted">quoted ${money(s.price)}</div>` : ""}</div></div>
       ${field("Description", "job.invoice.secText." + s.i + ".desc", t.desc, { type: "textarea", rows: Math.min(12, Math.max(2, t.desc.split("\n").reduce((a, x) => a + Math.max(1, Math.ceil(x.length / 34)), 0) + 1)) })}
-      ${invLines(j, s.i).length ? `<div class="xlist"><div class="sm muted">Tick anything that was extra or unforeseen work - it shows in <b>bold with *</b> for the client:</div>${invLines(j, s.i).map(x => `<label class="check xline"><input type="checkbox" data-xsec="${s.i}" data-xline="${esc(xNorm(x))}" ${isExtra(j, s.i, x) ? "checked" : ""}> <span class="${isExtra(j, s.i, x) ? "xon" : ""}">${esc(stripBullet(x))}</span>${!isExtra(j, s.i, x) && maybeNew(j, s.i, x) ? ` <span class="xnew">new?</span>` : ""}</label>`).join("")}</div>` : ""}</div>`; }).join("")}
+      ${invLines(j, s.i).length ? `<div class="xlist"><div class="sm muted">Tick any work that wasn't on the original quote - it shows in <b>bold with *</b> on the invoice:</div>${invLines(j, s.i).map(x => `<label class="check xline"><input type="checkbox" data-xsec="${s.i}" data-xline="${esc(xNorm(x))}" ${isExtra(j, s.i, x) ? "checked" : ""}> <span class="${isExtra(j, s.i, x) ? "xon" : ""}">${esc(stripBullet(x))}</span>${!isExtra(j, s.i, x) && maybeNew(j, s.i, x) ? ` <span class="xnew">new?</span>` : ""}</label>`).join("")}</div>` : ""}</div>`; }).join("")}
     ${trow("Work subtotal", c.quoted, true)}
   </section>`;
 }
