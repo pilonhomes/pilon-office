@@ -241,6 +241,7 @@ nav.nav a.on { color: var(--accent); }
 .tchip.on { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 .prange { width: 100%; accent-color: var(--accent); }
 .wprog { display: flex; align-items: center; gap: 8px; margin-top: 4px; } .wprog .lbar { flex: 1; max-width: 140px; } .wprog.over .sm { color: var(--bad); }
+.notaxchk { font-size: 12px; white-space: nowrap; flex: none; align-self: flex-end; margin-bottom: 10px; }
 .xlist { margin: 4px 0 2px; } .xline { font-size: 14px; align-items: flex-start; margin: 4px 0; } .xline .xon { font-weight: 700; }
 .xnew { font-size: 11px; color: var(--muted); border: 1px dashed var(--line); border-radius: 6px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
 .invsec { border-bottom: 1px dashed var(--line); padding: 6px 0 8px; } .invsec .amt { align-self: flex-end; padding-bottom: 10px; font-weight: 700; white-space: nowrap; }
@@ -436,6 +437,12 @@ function jobPst(job, S, date) {
   if (beforeTax(S, date)) return false;
   return !(job.line === "Inspection" && !S.pstOnInspections);
 }
+document.addEventListener("change", async e => {
+  const i = e.target.dataset && e.target.dataset.notax; if (i === undefined) return;
+  const id = (route().match(/^job-([^-]+)/) || [])[1], j = id && jobById(id); if (!j || !j.invoice || !j.invoice.changes[+i]) return;
+  if (e.target.checked) j.invoice.changes[+i].notax = true; else delete j.invoice.changes[+i].notax;
+  await saveDoc("jobs/" + j.id, j); render();
+});
 function invoiceCalc(job, S, rates) {
   const q = jobCalc(job, S, rates);
   const inv = job.invoice || {};
@@ -453,7 +460,8 @@ function invoiceCalc(job, S, rates) {
   const discount = dv > 0 ? r2(Math.min(labBase, disc.type === "amt" ? dv : labBase * dv / 100)) : 0;
   const subtotal = r2(gross - discount);
   const d = inv.date || job.quoteDate, pstOn = jobPst(job, S, d);
-  const gst = jobGst(job, S, d) ? r2(subtotal * S.gst) : 0, pst = pstOn ? r2(subtotal * S.pst) : 0;
+  const notax = r2((inv.changes || []).reduce((a, c) => a + (c.notax ? N(c.amount) : 0), 0)), taxable = r2(Math.max(0, subtotal - notax)); // e.g. materials billed at cost with tax already paid
+  const gst = jobGst(job, S, d) ? r2(taxable * S.gst) : 0, pst = pstOn ? r2(taxable * S.pst) : 0;
   const total = r2(subtotal + gst + pst);
   const paid = r2(N(inv.deposit) + (inv.payments || []).reduce((a, p) => a + N(p.amount), 0));
   return { quoted, changes, gross, labBase, discount, disc, subtotal, gst, pst, total, deposit: N(inv.deposit), paid, balance: r2(total - paid), q };
@@ -788,7 +796,7 @@ const money = n => (n < 0 ? "-$" : "$") + Math.abs(+n || 0).toLocaleString("en-C
 const money0 = n => (n < 0 ? "-$" : "$") + Math.abs(Math.round(+n || 0)).toLocaleString("en-CA");
 const pct = n => Math.round((+n || 0) * 1000) / 10 + "%";
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const APP_VERSION = "40 \u00b7 Dec 23, 2026";
+const APP_VERSION = "41 \u00b7 Dec 24, 2026";
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const S = () => state.settings;
 const RATES = () => allRates(S(), DATA);
@@ -1614,7 +1622,7 @@ function vJobInvoice(j) {
   ${labourCard(j, true)}
   ${matCard(j)}
   <section class="card form"><div class="bar"><h4>${j.direct ? "Invoice lines" : "Change orders & adjustments"}</h4><button class="btn sm" data-action="addChange">${ico("plus")} Add ${j.direct ? "line" : ""}</button></div>
-    ${(inv.changes || []).map((ch, i) => `<div class="lrow">${field("Description", "job.invoice.changes." + i + ".desc", ch.desc, { cls: "grow" })}${field("Amount", "job.invoice.changes." + i + ".amount", ch.amount, { type: "number", cls: "w120" })}<button class="icon" data-action="delChange" data-i="${i}" aria-label="Remove">${ico("x")}</button></div>`).join("") || `<p class="muted sm">${j.direct ? "Add what you're billing for, e.g. Home inspection - 123 Main St, $550." : "Extra work the client approved, or allowance credits (negative amounts)."}</p>`}
+    ${(inv.changes || []).map((ch, i) => `<div class="lrow">${field("Description", "job.invoice.changes." + i + ".desc", ch.desc, { cls: "grow" })}${field("Amount", "job.invoice.changes." + i + ".amount", ch.amount, { type: "number", cls: "w120" })}<label class="check notaxchk" title="No GST/PST on this line (e.g. materials with tax already paid)"><input type="checkbox" data-notax="${i}" ${ch.notax ? "checked" : ""}> No tax</label><button class="icon" data-action="delChange" data-i="${i}" aria-label="Remove">${ico("x")}</button></div>`).join("") || `<p class="muted sm">${j.direct ? "Add what you're billing for, e.g. Home inspection - 123 Main St, $550." : "Extra work the client approved, or allowance credits (negative amounts)."}</p>`}
   </section>
   ${discEditor(inv.discount, "job.invoice.discount")}
   <section class="card form"><h4>Payments</h4>
@@ -2331,7 +2339,7 @@ function previewDoc(j, kind) {
     <div class="sm muted">${esc(s.address)} \u00b7 ${esc(s.phone)}</div>
     <div class="pgrid"><div><span class="sm muted">FOR</span><br>${esc(j.client.name)}<br>${esc(j.client.phone)}<br>${esc(j.client.email)}</div><div><span class="sm muted">PROJECT</span><br>${esc(j.project)}<br>${esc(j.address)}<br>${esc(j.town)}</div></div>
     ${kind === "quote" && j.summary ? `<p>${esc(j.summary)}</p>` : ""}
-    <table class="ptbl"><tbody>${rows}${kind === "invoice" ? (j.invoice.changes || []).filter(c => c.desc || c.amount).map(c => `<tr><td>${j.direct ? "" : "Change"}</td><td>${esc(c.desc)}</td><td>${money(c.amount)}</td></tr>`).join("") : ""}</tbody></table>
+    <table class="ptbl"><tbody>${rows}${kind === "invoice" ? (j.invoice.changes || []).filter(c => c.desc || c.amount).map(c => `<tr><td>${j.direct ? "" : "Change"}</td><td class="pre">${esc(c.desc)}</td><td>${money(c.amount)}</td></tr>`).join("") : ""}</tbody></table>
     <div class="totals">${tot}</div>
     ${kind === "quote" ? [["Supplied by client", j.supplied], ["Not included", j.excluded], ["Assumptions", j.assumptions]].filter(x => x[1]).map(([t, v]) => `<p class="sm"><b>${t}:</b> ${esc(v)}</p>`).join("") : ""}
   </div>`;
